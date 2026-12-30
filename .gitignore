@@ -1,0 +1,36 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+
+# Downloaded AI models (fetched via `tiny-dictate models download` or in-app on Android)
+/models
+
+# Android build artifacts, compiled JNI libraries & local SDK paths
+/android/.gradle
+/android/.kotlin
+/android/build
+/android/app/build
+/android/local.properties
+/android/app/src/main/jniLibs
+/android/app/src/main/assets/licences.txt
+*.apk
+*.aab
+*.keystore
+*.jks
+*.p12
+keystore.properties
+
+# Audio samples, Python, IDE & environment files
+*.wav
+__pycache__/
+*.pyc
+.env
+.idea/
+
+# Local runtime state, quarantine backups & temp files
+*.tmp
+*.tmp.*
+*.corrupt-*
+voices.json
+history.jsonl
+.DS_Store

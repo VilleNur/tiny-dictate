@@ -1,0 +1,1020 @@
+use crate::config::Config;
+use crate::protocol::HistoryEntry;
+use crate::speaker::{format_mmss, rename_speaker_in_text};
+use std::collections::VecDeque;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static UID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// Generates a cross-restart unique entry identifier (ms timestamp + monotonic counter + random hex)
+/// so daily archive markers never collide after restarts or history clears.
+pub fn generate_entry_uid() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let seq = UID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut rnd = [0u8; 6];
+    if let Ok(mut f) = File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut rnd);
+    } else {
+        let pid = std::process::id() as u64;
+        let mix = (ms as u64) ^ (pid << 16) ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        rnd.copy_from_slice(&mix.to_le_bytes()[..6]);
+    }
+    format!(
+        "{ms}-{seq}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        rnd[0], rnd[1], rnd[2], rnd[3], rnd[4], rnd[5]
+    )
+}
+
+fn inprogress_marker_path(meeting_path: &Path) -> PathBuf {
+    let mut os = meeting_path.as_os_str().to_os_string();
+    os.push(".inprogress");
+    PathBuf::from(os)
+}
+
+/// Best-effort fsync of a parent directory after file creation or atomic rename.
+pub fn fsync_dir(dir: &Path) {
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+}
+
+/// Incremental Markdown writer for live Meeting Mode recordings.
+/// Flushes every committed turn and bookmark immediately to disk (periodic `sync_data`),
+/// maintains an explicit `.inprogress` marker while active so startup recovery only imports
+/// genuinely interrupted meetings, preserves the start timestamp, and atomically rewrites
+/// via temp + fsync + rename + dir-fsync on Stop.
+pub struct LiveMeetingWriter {
+    path: PathBuf,
+    marker_path: PathBuf,
+    file: File,
+    started_date: String,
+    started_time: String,
+    wrote_any: bool,
+    turns_since_sync: usize,
+    last_speaker: Option<String>,
+}
+
+impl LiveMeetingWriter {
+    pub fn open(cfg: &Config) -> Result<Option<Self>, String> {
+        if !cfg.archive.enabled {
+            return Ok(None);
+        }
+        let dir = cfg.archive_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("failed to create archive dir {}: {e}", dir.display()))?;
+
+        let (date_str, time_str) = local_date_time();
+        let time_slug = time_str.replace(':', "-");
+        let mut path = dir.join(format!("{date_str}_{time_slug}_meeting.md"));
+        if path.exists() {
+            let mut n = 2usize;
+            while dir
+                .join(format!("{date_str}_{time_slug}_meeting_{n}.md"))
+                .exists()
+            {
+                n += 1;
+            }
+            path = dir.join(format!("{date_str}_{time_slug}_meeting_{n}.md"));
+        }
+
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| format!("failed to create live meeting file {}: {e}", path.display()))?;
+
+        writeln!(file, "# Meeting — {date_str} {time_str}\n")
+            .map_err(|e| format!("failed writing meeting header: {e}"))?;
+        file.flush()
+            .map_err(|e| format!("failed flushing meeting header: {e}"))?;
+        let _ = file.sync_data();
+
+        // Write an explicit in-progress marker so crash recovery imports ONLY interrupted meetings.
+        let marker_path = inprogress_marker_path(&path);
+        let started_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let _ = atomic_write_file(&marker_path, &format!("{started_ms}\n"));
+
+        Ok(Some(Self {
+            path,
+            marker_path,
+            file,
+            started_date: date_str,
+            started_time: time_str,
+            wrote_any: false,
+            turns_since_sync: 0,
+            last_speaker: None,
+        }))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn attachments_dir(&self) -> PathBuf {
+        crate::attachments::attachments_dir_for_meeting(&self.path)
+    }
+
+    pub fn append_attachment(
+        &mut self,
+        att: &crate::attachments::MeetingAttachment,
+    ) -> Result<(), String> {
+        let prefix = if self.wrote_any { "\n\n" } else { "" };
+        let block = crate::attachments::format_attachment_markdown(att);
+        write!(self.file, "{prefix}{block}")
+            .and_then(|()| self.file.flush())
+            .map_err(|e| format!("failed writing live meeting attachment: {e}"))?;
+        let _ = self.file.sync_data();
+        self.wrote_any = true;
+        self.turns_since_sync = 0;
+        self.last_speaker = None;
+        Ok(())
+    }
+
+    pub fn append_turn(&mut self, speaker: &str, text: &str) -> Result<(), String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let res = if self.last_speaker.as_deref() == Some(speaker) && !speaker.is_empty() {
+            write!(self.file, " {trimmed}")
+        } else {
+            let prefix = if self.wrote_any { "\n\n" } else { "" };
+            if speaker.is_empty() {
+                write!(self.file, "{prefix}{trimmed}")
+            } else {
+                write!(self.file, "{prefix}**{speaker}:** {trimmed}")
+            }
+        };
+        res.and_then(|()| self.file.flush())
+            .map_err(|e| format!("failed writing live meeting turn: {e}"))?;
+        self.wrote_any = true;
+        self.last_speaker = Some(speaker.to_string());
+        self.turns_since_sync += 1;
+        if self.turns_since_sync >= 5 {
+            let _ = self.file.sync_data();
+            self.turns_since_sync = 0;
+        }
+        Ok(())
+    }
+
+    pub fn append_bookmark(&mut self, timestamp_secs: f32, note: &str) -> Result<(), String> {
+        let trimmed = note.trim();
+        let label = if trimmed.is_empty() { "Highlight" } else { trimmed };
+        let prefix = if self.wrote_any { "\n\n" } else { "" };
+        let ts = format_mmss(timestamp_secs);
+        write!(self.file, "{prefix}> ★ [{ts}] {label}")
+            .and_then(|()| self.file.flush())
+            .map_err(|e| format!("failed writing live meeting bookmark: {e}"))?;
+        let _ = self.file.sync_data();
+        self.wrote_any = true;
+        self.turns_since_sync = 0;
+        self.last_speaker = None;
+        Ok(())
+    }
+
+    /// Explicitly discards and deletes the live meeting file, its in-progress marker, and
+    /// any archived attachment copies inside `<stem>_attachments/` (user Cancel).
+    pub fn discard(self) {
+        let path = self.path;
+        let marker = self.marker_path;
+        let att_dir = crate::attachments::attachments_dir_for_meeting(&path);
+        drop(self.file);
+        let _ = fs::remove_file(&marker);
+        let _ = fs::remove_file(&path);
+        if att_dir.exists() {
+            let _ = fs::remove_dir_all(&att_dir);
+        }
+        if let Some(parent) = path.parent() {
+            fsync_dir(parent);
+        }
+    }
+
+    /// Finishes the file cleanly, deleting it only if no speech or bookmarks were ever written,
+    /// and always removing the `.inprogress` marker.
+    pub fn finish(mut self) -> Option<PathBuf> {
+        let _ = fs::remove_file(&self.marker_path);
+        if !self.wrote_any {
+            drop(self.file);
+            let _ = fs::remove_file(&self.path);
+            if let Some(parent) = self.path.parent() {
+                fsync_dir(parent);
+            }
+            return None;
+        }
+        let _ = writeln!(self.file);
+        let _ = self.file.flush();
+        let _ = self.file.sync_all();
+        if let Some(parent) = self.path.parent() {
+            fsync_dir(parent);
+        }
+        Some(self.path)
+    }
+
+    /// Atomically rewrites the live meeting file (temp + fsync + rename + dir-fsync) with final
+    /// merged/sorted Markdown on Stop, preserving the original meeting start time and removing
+    /// the `.inprogress` marker once finalized. Keeps the live file intact if the rewrite fails.
+    pub fn finalize_with_text(self, final_text: &str) -> Result<Option<PathBuf>, String> {
+        if final_text.trim().is_empty() {
+            return Ok(self.finish());
+        }
+        let path = self.path.clone();
+        let marker = self.marker_path.clone();
+        let started_date = self.started_date;
+        let started_time = self.started_time;
+        let _ = self.file.sync_all();
+        drop(self.file);
+
+        let body = format!(
+            "# Meeting — {started_date} {started_time}\n\n{}\n",
+            final_text.trim()
+        );
+        let res = atomic_write_file(&path, &body);
+        // Remove marker regardless: if rename failed, caller still records the kept live file in history.
+        let _ = fs::remove_file(&marker);
+        if let Some(parent) = path.parent() {
+            fsync_dir(parent);
+        }
+        res?;
+        Ok(Some(path))
+    }
+}
+
+/// Atomically writes `content` to `dest` via a unique temp file in the same directory + `sync_all`
+/// + `rename` + parent directory `sync_all`.
+pub fn atomic_write_file(dest: &Path, content: &str) -> Result<(), String> {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = dest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("archive.md");
+    let pid = std::process::id();
+    let seq = UID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".{file_name}.tmp.{pid}.{nanos}.{seq}"));
+    let res = (|| -> Result<(), String> {
+        let mut f = File::create(&tmp)
+            .map_err(|e| format!("failed creating temp file {}: {e}", tmp.display()))?;
+        f.write_all(content.as_bytes())
+            .map_err(|e| format!("failed writing temp file {}: {e}", tmp.display()))?;
+        f.flush()
+            .map_err(|e| format!("failed flushing temp file {}: {e}", tmp.display()))?;
+        f.sync_all()
+            .map_err(|e| format!("failed fsyncing temp file {}: {e}", tmp.display()))?;
+        drop(f);
+        fs::rename(&tmp, dest)
+            .map_err(|e| format!("failed renaming temp file into {}: {e}", dest.display()))?;
+        fsync_dir(parent);
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// Saves a finalized dictation into the configured Markdown archive directory.
+pub fn save_entry(cfg: &Config, entry: &HistoryEntry) -> Result<Option<PathBuf>, String> {
+    if !cfg.archive.enabled {
+        return Ok(None);
+    }
+    if entry.text.chars().count() < cfg.archive.min_chars {
+        return Ok(None);
+    }
+
+    let dir = cfg.archive_dir();
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("failed to create archive dir {}: {e}", dir.display()))?;
+
+    let (date_str, time_str) = local_date_time();
+    let layout = cfg.archive.layout.trim().to_ascii_lowercase();
+    let marker_key = entry
+        .entry_uid
+        .clone()
+        .unwrap_or_else(|| entry.id.to_string());
+
+    let path = if layout == "per_entry" {
+        let time_slug = time_str.replace(':', "-");
+        let lang_slug = sanitize_slug(&entry.lang);
+        let mut candidate = dir.join(format!("{date_str}_{time_slug}_{lang_slug}.md"));
+        if candidate.exists() {
+            candidate = dir.join(format!(
+                "{date_str}_{time_slug}_{lang_slug}_{}.md",
+                entry.id
+            ));
+        }
+        let body = format!(
+            "---\n\
+             date: {date_str} {time_str}\n\
+             lang: {}\n\
+             duration_secs: {:.1}\n\
+             decode_ms: {}\n\
+             id: {}\n\
+             uid: {}\n\
+             ---\n\n\
+             {}\n",
+            entry.lang, entry.duration_secs, entry.decode_ms, entry.id, marker_key, entry.text
+        );
+        atomic_write_file(&candidate, &body)?;
+        candidate
+    } else {
+        let daily_path = dir.join(format!("{date_str}.md"));
+        let is_new = !daily_path.exists();
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&daily_path)
+            .map_err(|e| format!("failed to open archive {}: {e}", daily_path.display()))?;
+
+        if is_new {
+            writeln!(f, "# Dictations — {date_str}\n")
+                .map_err(|e| format!("failed writing archive header: {e}"))?;
+        }
+        let conf_str = entry
+            .confidence
+            .map(|c| format!(" · {:.0}%", c * 100.0))
+            .unwrap_or_default();
+        writeln!(
+            f,
+            "## {time_str} [{}]{conf_str}\n<!-- tiny-dictate-entry:{} -->\n\n{}\n",
+            entry.lang.to_ascii_uppercase(),
+            marker_key,
+            entry.text
+        )
+        .map_err(|e| format!("failed appending to archive: {e}"))?;
+        let _ = f.sync_data();
+        if is_new {
+            fsync_dir(&dir);
+        }
+        daily_path
+    };
+
+    Ok(Some(path))
+}
+
+/// Renames `**{from}:**` -> `**{to}:**` inside an archived Markdown file atomically.
+/// For daily files (`# Dictations — ...`), scopes the rename strictly to the unique section
+/// identified by `entry_uid` (or legacy `entry_id` when unique). If a marker occurs more than
+/// once or is missing, requires an exact unique match of `old_entry_text`; otherwise returns
+/// an error rather than modifying the wrong entry or silently succeeding.
+pub fn rename_speaker_in_file_scoped(
+    path: &Path,
+    entry_uid: Option<&str>,
+    entry_id: u64,
+    old_entry_text: &str,
+    from: &str,
+    to: &str,
+) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("archive file not found: {}", path.display()));
+    }
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+
+    let is_daily = raw.starts_with("# Dictations — ");
+    let updated = if !is_daily {
+        let rep = rename_speaker_in_text(&raw, from, to);
+        if rep == raw {
+            return Err(format!(
+                "speaker '{from}' not found in {}",
+                path.display()
+            ));
+        }
+        rep
+    } else {
+        let uid_marker = entry_uid
+            .filter(|s| !s.trim().is_empty())
+            .map(|u| format!("<!-- tiny-dictate-entry:{u} -->"));
+        let id_marker = format!("<!-- tiny-dictate-entry:{entry_id} -->");
+
+        let chosen_marker = if let Some(ref m) = uid_marker
+            && raw.contains(m.as_str())
+        {
+            Some(m.as_str())
+        } else if raw.contains(id_marker.as_str()) {
+            Some(id_marker.as_str())
+        } else {
+            None
+        };
+
+        if let Some(marker) = chosen_marker {
+            let count = raw.matches(marker).count();
+            if count == 1 {
+                let m_pos = raw.find(marker).unwrap();
+                let section_start = m_pos + marker.len();
+                let section_end = raw[section_start..]
+                    .find("\n## ")
+                    .map(|rel| section_start + rel)
+                    .unwrap_or(raw.len());
+                let replaced = rename_speaker_in_text(&raw[section_start..section_end], from, to);
+                if replaced == raw[section_start..section_end] {
+                    return Err(format!(
+                        "speaker '{from}' not found in target section of {}",
+                        path.display()
+                    ));
+                }
+                format!("{}{}{}", &raw[..section_start], replaced, &raw[section_end..])
+            } else {
+                // Duplicate legacy markers: only rename if exact old entry text matches uniquely once.
+                if !old_entry_text.trim().is_empty() && raw.matches(old_entry_text).count() == 1 {
+                    let new_entry_text = rename_speaker_in_text(old_entry_text, from, to);
+                    if new_entry_text == old_entry_text {
+                        return Err(format!(
+                            "speaker '{from}' not found in entry text for {}",
+                            path.display()
+                        ));
+                    }
+                    raw.replacen(old_entry_text, &new_entry_text, 1)
+                } else {
+                    return Err(format!(
+                        "ambiguous duplicate entry marker in {} — refusing to rename wrong section",
+                        path.display()
+                    ));
+                }
+            }
+        } else if !old_entry_text.trim().is_empty() && raw.matches(old_entry_text).count() == 1 {
+            let new_entry_text = rename_speaker_in_text(old_entry_text, from, to);
+            if new_entry_text == old_entry_text {
+                return Err(format!(
+                    "speaker '{from}' not found in entry text for {}",
+                    path.display()
+                ));
+            }
+            raw.replacen(old_entry_text, &new_entry_text, 1)
+        } else {
+            return Err(format!(
+                "could not locate unique entry section in {} for rename",
+                path.display()
+            ));
+        }
+    };
+
+    atomic_write_file(path, &updated)
+}
+
+/// Renames `**{from}:**` -> `**{to}:**` inside a single-meeting archived Markdown file atomically.
+pub fn rename_speaker_in_file(path: &Path, from: &str, to: &str) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("archive file not found: {}", path.display()));
+    }
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let updated = rename_speaker_in_text(&raw, from, to);
+    if updated == raw {
+        return Err(format!("speaker '{from}' not found in {}", path.display()));
+    }
+    atomic_write_file(path, &updated)
+}
+
+/// Saves AI-cleaned Markdown alongside the original archive file as `<stem>_cleaned.md`,
+/// never overwriting an existing cleaned/comparison file (`_2.md`, `_3.md`, ...).
+pub fn save_cleaned_markdown(
+    raw_archive_file: Option<&str>,
+    archive_dir: &Path,
+    id: u64,
+    cleaned_text: &str,
+) -> Result<PathBuf, String> {
+    save_cleaned_markdown_labeled(raw_archive_file, archive_dir, id, "", cleaned_text)
+}
+
+/// Saves AI-cleaned or comparison Markdown alongside the original archive file with an optional
+/// label suffix (e.g. `compare` -> `<stem>_compare.md`, `gemma` -> `<stem>_cleaned_gemma.md`),
+/// automatically choosing `_2`, `_3`, ... so previous results are never overwritten.
+pub fn save_cleaned_markdown_labeled(
+    raw_archive_file: Option<&str>,
+    archive_dir: &Path,
+    id: u64,
+    label: &str,
+    cleaned_text: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(archive_dir)
+        .map_err(|e| format!("failed to create archive dir {}: {e}", archive_dir.display()))?;
+
+    let slug = crate::ai::variant_file_slug(label);
+    let suffix = if slug == "compare" {
+        "compare".to_string()
+    } else if slug.is_empty() {
+        "cleaned".to_string()
+    } else {
+        format!("cleaned_{slug}")
+    };
+
+    let (parent, base_stem) = if let Some(raw) = raw_archive_file {
+        let p = Path::new(raw);
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("transcript");
+        (
+            p.parent().unwrap_or(archive_dir).to_path_buf(),
+            format!("{stem}_{suffix}"),
+        )
+    } else {
+        let (date_str, time_str) = local_date_time();
+        let time_slug = time_str.replace(':', "-");
+        (
+            archive_dir.to_path_buf(),
+            format!("{date_str}_{time_slug}_{id}_{suffix}"),
+        )
+    };
+
+    let mut dest = parent.join(format!("{base_stem}.md"));
+    if dest.exists() {
+        let mut n = 2usize;
+        loop {
+            let candidate = parent.join(format!("{base_stem}_{n}.md"));
+            if !candidate.exists() {
+                dest = candidate;
+                break;
+            }
+            n += 1;
+        }
+    }
+
+    atomic_write_file(&dest, &format!("{}\n", cleaned_text.trim()))
+        .map_err(|e| format!("failed writing cleaned markdown {}: {e}", dest.display()))?;
+    Ok(dest)
+}
+
+fn is_meeting_filename(name: &str) -> bool {
+    if !name.ends_with(".md") || name.contains("_cleaned") || name.contains("_compare") {
+        return false;
+    }
+    let stem = &name[..name.len() - 3];
+    if stem.ends_with("_meeting") {
+        return true;
+    }
+    if let Some((_, suffix)) = stem.rsplit_once("_meeting_") {
+        return !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
+/// Scans `archive_dir` on startup ONLY for genuinely interrupted meetings (those with an
+/// explicit `*.md.inprogress` marker created by `LiveMeetingWriter::open` and not yet closed).
+/// Finished, cleared, or evicted meetings are never resurrected.
+/// Inserts recovered entries chronologically by their start timestamp so newer real entries
+/// in `history` are never evicted by older recovered meetings.
+pub fn recover_orphan_meetings(
+    archive_dir: &Path,
+    history: &mut VecDeque<HistoryEntry>,
+    next_id: &mut u64,
+    limit: usize,
+) -> usize {
+    if !archive_dir.exists() {
+        return 0;
+    }
+    let known: std::collections::HashSet<String> = history
+        .iter()
+        .filter_map(|h| h.archive_file.clone())
+        .collect();
+    let Ok(rd) = fs::read_dir(archive_dir) else {
+        return 0;
+    };
+
+    let mut candidates: Vec<(u64, PathBuf, PathBuf)> = Vec::new();
+    for entry in rd.flatten() {
+        let marker_path = entry.path();
+        let Some(marker_name) = marker_path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(base_name) = marker_name.strip_suffix(".inprogress") else {
+            continue;
+        };
+        if !is_meeting_filename(base_name) {
+            continue;
+        }
+        let meeting_path = archive_dir.join(base_name);
+        if !meeting_path.exists() {
+            let _ = fs::remove_file(&marker_path);
+            continue;
+        }
+        // Start timestamp saved inside `.inprogress` marker (fallback to file mtime).
+        let ts_ms = fs::read_to_string(&marker_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or_else(|| {
+                meeting_path
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0)
+            });
+        candidates.push((ts_ms, meeting_path, marker_path));
+    }
+    candidates.sort_by_key(|(ts, _, _)| *ts);
+
+    let mut imported = 0usize;
+    for (ts_ms, meeting_path, marker_path) in candidates {
+        let _ = fs::remove_file(&marker_path);
+        let path_str = meeting_path.to_string_lossy().into_owned();
+        if known.contains(&path_str) {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&meeting_path) else {
+            continue;
+        };
+        let body = if let Some(rest) = raw.strip_prefix("# Meeting") {
+            rest.split_once("\n\n")
+                .map(|(_, b)| b.trim())
+                .unwrap_or("")
+        } else {
+            raw.trim()
+        };
+        if body.is_empty() {
+            let _ = fs::remove_file(&meeting_path);
+            continue;
+        }
+
+        let att_dir_path = crate::attachments::attachments_dir_for_meeting(&meeting_path);
+        let recovered_attachments = crate::attachments::load_metadata(&att_dir_path).unwrap_or_default();
+        let attachments_dir = if !recovered_attachments.is_empty() || att_dir_path.exists() {
+            Some(att_dir_path.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+
+        let id = *next_id;
+        *next_id += 1;
+        let recovered = HistoryEntry {
+            id,
+            entry_uid: Some(generate_entry_uid()),
+            timestamp_ms: ts_ms,
+            lang: "auto".to_string(),
+            confidence: None,
+            text: body.to_string(),
+            duration_secs: 0.0,
+            decode_ms: 0,
+            starred: false,
+            archive_file: Some(path_str),
+            speaker_embeddings: Default::default(),
+            learnable_speakers: Vec::new(),
+            attachments_dir,
+            attachments: recovered_attachments,
+            last_ai_attachments_fingerprint: None,
+        };
+
+        // Insert in descending `timestamp_ms` order (newest first) so older recovered meetings
+        // never push out newer real entries.
+        let insert_pos = history
+            .iter()
+            .position(|existing| existing.timestamp_ms < recovered.timestamp_ms)
+            .unwrap_or(history.len());
+        history.insert(insert_pos, recovered);
+        imported += 1;
+    }
+
+    if imported > 0 {
+        fsync_dir(archive_dir);
+    }
+
+    if limit > 0 {
+        while history.len() > limit {
+            if let Some(idx) = history.iter().rposition(|e| !e.starred) {
+                history.remove(idx);
+            } else {
+                break;
+            }
+        }
+    }
+    imported
+}
+
+/// Removes a per-entry or meeting archive file when a user deletes that history entry.
+/// When `include_cleaned` is true, also removes sibling `<stem>_cleaned*.md` and `<stem>_compare*.md` files.
+/// Returns a list of error strings for any files that could not be removed.
+pub fn remove_per_entry_file(
+    archive_file: &str,
+    archive_dir: &Path,
+    include_cleaned: bool,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    let p = Path::new(archive_file);
+    if !p.starts_with(archive_dir) {
+        return errors;
+    }
+    let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+        return errors;
+    };
+    if !stem.contains('_') {
+        return errors;
+    }
+    let _ = fs::remove_file(inprogress_marker_path(p));
+    if p.exists()
+        && let Err(e) = fs::remove_file(p)
+    {
+        errors.push(format!("failed to remove {}: {e}", p.display()));
+    }
+    let att_dir = crate::attachments::attachments_dir_for_meeting(p);
+    if att_dir.exists()
+        && att_dir.starts_with(archive_dir)
+        && let Err(e) = fs::remove_dir_all(&att_dir)
+    {
+        errors.push(format!("failed to remove {}: {e}", att_dir.display()));
+    }
+    if include_cleaned
+        && let Some(parent) = p.parent()
+        && let Ok(rd) = fs::read_dir(parent)
+    {
+        let cleaned_prefix = format!("{stem}_cleaned");
+        let compare_prefix = format!("{stem}_compare");
+        for entry in rd.flatten() {
+            let candidate = entry.path();
+            let Some(name) = candidate.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if name.ends_with(".md")
+                && (name.starts_with(&cleaned_prefix) || name.starts_with(&compare_prefix))
+                && let Err(e) = fs::remove_file(&candidate)
+            {
+                errors.push(format!("failed to remove {}: {e}", candidate.display()));
+            }
+        }
+    }
+    errors
+}
+
+/// Loads persisted recent history from `history.jsonl` on daemon startup.
+pub fn load_history(path: &Path, limit: usize) -> (VecDeque<HistoryEntry>, u64) {
+    let mut entries = VecDeque::with_capacity(limit);
+    let mut max_id = 0u64;
+    if !path.exists() || limit == 0 {
+        return (entries, 1);
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return (entries, 1);
+    };
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(mut entry) = serde_json::from_str::<HistoryEntry>(trimmed) {
+            entry.attachments = crate::attachments::sanitize_loaded_attachments(entry.attachments);
+            max_id = max_id.max(entry.id);
+            if entries.len() < limit {
+                entries.push_back(entry);
+            }
+        }
+    }
+    (entries, max_id + 1)
+}
+
+/// Atomically writes recent history to `history.jsonl` (unique temp + fsync + rename + dir-fsync).
+pub fn save_history(path: &Path, history: &VecDeque<HistoryEntry>) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create history dir {}: {e}", parent.display()))?;
+    }
+    let mut buf = String::new();
+    for entry in history {
+        let line = serde_json::to_string(entry)
+            .map_err(|e| format!("failed to serialize history entry: {e}"))?;
+        buf.push_str(&line);
+        buf.push('\n');
+    }
+    atomic_write_file(path, &buf)
+}
+
+fn sanitize_slug(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if cleaned.is_empty() {
+        "unk".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn local_date_time() -> (String, String) {
+    if let Ok(out) = Command::new("date")
+        .arg("+%Y-%m-%d %H:%M:%S")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        && out.status.success()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let trimmed = text.trim();
+        if let Some((d, t)) = trimmed.split_once(' ') {
+            return (d.to_string(), t.to_string());
+        }
+    }
+    ("1970-01-01".to_string(), "00:00:00".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_entry(id: u64, uid: Option<String>, ts: u64, text: &str) -> HistoryEntry {
+        HistoryEntry {
+            id,
+            entry_uid: uid,
+            timestamp_ms: ts,
+            lang: "fi".to_string(),
+            confidence: Some(0.95),
+            text: text.to_string(),
+            duration_secs: 1.5,
+            decode_ms: 35,
+            starred: false,
+            archive_file: None,
+            speaker_embeddings: Default::default(),
+            learnable_speakers: Vec::new(),
+            attachments_dir: None,
+            attachments: Vec::new(),
+            last_ai_attachments_fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn saves_daily_per_entry_live_meeting_and_persists_history() {
+        let tmp_root = std::env::temp_dir().join(format!(
+            "tiny-dictate-archive-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_root);
+
+        let mut cfg = Config::default();
+        cfg.archive.enabled = true;
+        cfg.archive.dir = Some(tmp_root.join("archive"));
+        cfg.archive.layout = "daily".to_string();
+
+        // Simulate daemon restart where numeric `id == 1` repeats, but `entry_uid` is unique!
+        let uid1 = generate_entry_uid();
+        let uid2 = generate_entry_uid();
+        assert_ne!(uid1, uid2);
+        let entry1 = mk_entry(1, Some(uid1.clone()), 1_700_000_000_000, "**Speaker 1:** Hei maailma, testi.");
+        let entry2 = mk_entry(1, Some(uid2.clone()), 1_700_000_010_000, "**Speaker 1:** Toinen kokous.");
+
+        let daily_path = save_entry(&cfg, &entry1).unwrap().unwrap();
+        let _ = save_entry(&cfg, &entry2).unwrap().unwrap();
+
+        // Renaming Speaker 1 in entry 2 (same numeric id=1, distinct entry_uid) must NOT touch entry 1!
+        rename_speaker_in_file_scoped(
+            &daily_path,
+            Some(&uid2),
+            1,
+            &entry2.text,
+            "Speaker 1",
+            "Liisa",
+        )
+        .unwrap();
+        let daily_after = fs::read_to_string(&daily_path).unwrap();
+        assert!(daily_after.contains("**Speaker 1:** Hei maailma, testi."));
+        assert!(daily_after.contains("**Liisa:** Toinen kokous."));
+
+        // Missing speaker label must return Err, not silent Ok.
+        assert!(
+            rename_speaker_in_file_scoped(
+                &daily_path,
+                Some(&uid2),
+                1,
+                &entry2.text,
+                "GhostSpeaker",
+                "Bob",
+            )
+            .is_err()
+        );
+
+        // Duplicate legacy numeric marker with identical text must error instead of mutating wrong entry.
+        let dup_path = tmp_root.join("archive/dup_daily.md");
+        fs::write(
+            &dup_path,
+            "# Dictations — 2026-12-30\n\n\
+             ## 10:00:00 [FI]\n<!-- tiny-dictate-entry:1 -->\n\n**Speaker 1:** Same text.\n\n\
+             ## 10:05:00 [FI]\n<!-- tiny-dictate-entry:1 -->\n\n**Speaker 1:** Same text.\n",
+        )
+        .unwrap();
+        assert!(
+            rename_speaker_in_file_scoped(
+                &dup_path,
+                None,
+                1,
+                "**Speaker 1:** Same text.",
+                "Speaker 1",
+                "Matti",
+            )
+            .is_err()
+        );
+
+        // Test discard removes non-empty cancelled meeting file AND its .inprogress marker.
+        let mut cancel_live = LiveMeetingWriter::open(&cfg).unwrap().unwrap();
+        let cancel_path = cancel_live.path().to_path_buf();
+        let cancel_marker = inprogress_marker_path(&cancel_path);
+        assert!(cancel_marker.exists());
+        cancel_live.append_turn("Speaker 1", "Cancelled text.").unwrap();
+        cancel_live.discard();
+        assert!(!cancel_path.exists());
+        assert!(!cancel_marker.exists());
+
+        let mut live = LiveMeetingWriter::open(&cfg).unwrap().unwrap();
+        let live_marker = inprogress_marker_path(live.path());
+        assert!(live_marker.exists());
+        live.append_turn("Speaker 1", "Aloitetaan palaveri.").unwrap();
+        live.append_bookmark(42.0, "Päätös").unwrap();
+        live.append_turn("Speaker 2", "Hyvä idea.").unwrap();
+        let live_path = live.finish().unwrap();
+        assert!(!live_marker.exists());
+        rename_speaker_in_file(&live_path, "Speaker 2", "Matti").unwrap();
+        let live_md = fs::read_to_string(&live_path).unwrap();
+        assert!(live_md.contains("> ★ [00:42] Päätös"));
+        assert!(live_md.contains("**Matti:** Hyvä idea."));
+
+        // Save cleaned markdown without overwriting previous cleaned/compare files.
+        let cleaned1 =
+            save_cleaned_markdown_labeled(Some(live_path.to_str().unwrap()), &cfg.archive_dir(), 1, "compare", "# A\n\nBody").unwrap();
+        let cleaned2 =
+            save_cleaned_markdown_labeled(Some(live_path.to_str().unwrap()), &cfg.archive_dir(), 1, "compare", "# B\n\nBody").unwrap();
+        assert_ne!(cleaned1, cleaned2);
+        assert!(cleaned1.exists() && cleaned2.exists());
+
+        let hist_path = tmp_root.join("history.jsonl");
+        let mut q = VecDeque::new();
+        q.push_front(entry1.clone());
+        save_history(&hist_path, &q).unwrap();
+        let (loaded, next_id) = load_history(&hist_path, 20);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].text, entry1.text);
+        assert_eq!(next_id, 2);
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn orphan_recovery_imports_only_inprogress_meetings_and_preserves_recent_history() {
+        let tmp_root = std::env::temp_dir().join(format!(
+            "tiny-dictate-orphan-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let archive_dir = tmp_root.join("archive");
+        fs::create_dir_all(&archive_dir).unwrap();
+
+        // Create 30 already-finished (or cleared/evicted) *_meeting.md files WITHOUT .inprogress markers.
+        for i in 1..=30 {
+            let p = archive_dir.join(format!("2026-12-01_10-{i:02}-00_meeting.md"));
+            fs::write(&p, format!("# Meeting — 2026-12-01 10:{i:02}:00\n\nOld finished #{i}.\n"))
+                .unwrap();
+        }
+
+        // Create 20 recent real history entries (newest first: timestamps 2000..=2019).
+        let mut history = VecDeque::new();
+        for i in (0..20u64).rev() {
+            history.push_back(mk_entry(
+                100 + i,
+                Some(generate_entry_uid()),
+                2_000_000_000_000 + i * 1000,
+                &format!("Recent entry #{i}"),
+            ));
+        }
+
+        // Also simulate ONE genuinely crashed `_meeting_2.md` WITH an `.inprogress` marker
+        // whose timestamp is newer than the oldest history entry.
+        let crashed_path = archive_dir.join("2026-12-30_02-00-00_meeting_2.md");
+        fs::write(
+            &crashed_path,
+            "# Meeting — 2026-12-30 02:00:00\n\n**Speaker 1:** Crashed mid-sentence.\n",
+        )
+        .unwrap();
+        let crashed_marker = inprogress_marker_path(&crashed_path);
+        fs::write(&crashed_marker, format!("{}\n", 2_000_000_050_000u64)).unwrap();
+
+        let mut next_id = 200u64;
+        let recovered = recover_orphan_meetings(&archive_dir, &mut history, &mut next_id, 20);
+        assert_eq!(recovered, 1, "should recover ONLY the single .inprogress meeting");
+        assert!(!crashed_marker.exists(), ".inprogress marker must be removed after recovery");
+        assert_eq!(history.len(), 20);
+        assert!(history[0].text.contains("Crashed mid-sentence."));
+        // 19 of the 20 newest real entries MUST survive (not 0 of 20!).
+        let recent_kept = history
+            .iter()
+            .filter(|h| h.text.starts_with("Recent entry #"))
+            .count();
+        assert_eq!(recent_kept, 19);
+        assert!(
+            !history.iter().any(|h| h.text.contains("Old finished")),
+            "finished/cleared meetings must never be resurrected"
+        );
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+}

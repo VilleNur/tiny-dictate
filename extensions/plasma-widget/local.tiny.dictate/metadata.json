@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "tiny-dictate contributors"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "Local push-to-talk dictation, multilingual auto-detect, meeting mode with speaker voiceprints, meeting attachments, and optional local AI cleanup for tiny-dictate",
+        "EnabledByDefault": true,
+        "Icon": "audio-input-microphone-symbolic",
+        "Id": "local.tiny.dictate",
+        "License": "Apache-2.0",
+        "Name": "Tiny Dictate",
+        "Version": "0.2.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

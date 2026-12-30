@@ -1,0 +1,19 @@
+[package]
+name = "tiny-dictate-core"
+version = "0.2.0"
+edition = "2024"
+description = "Platform-neutral speech recognition, dual-language routing, speaker diarization, archive, and AI cleanup core for tiny-dictate (Linux & Android)"
+license = "Apache-2.0"
+
+[features]
+default = ["download"]
+download = ["dep:flate2", "dep:ureq"]
+
+[dependencies]
+tinyasr = { path = "../../vendor/tinyasr" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+flate2 = { version = "1.0", optional = true }
+ureq = { version = "2.12", optional = true }
+tract-onnx = "0.21"

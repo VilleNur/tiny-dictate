@@ -1,0 +1,15 @@
+[package]
+name = "tiny-dictate-android"
+version = "0.2.0"
+edition = "2024"
+description = "Android C-ABI / JNI shared library for tiny-dictate Live Meeting companion"
+license = "Apache-2.0"
+
+[lib]
+name = "tiny_dictate_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tiny-dictate-core = { path = "../tiny-dictate-core", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

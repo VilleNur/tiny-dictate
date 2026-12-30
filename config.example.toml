@@ -1,0 +1,102 @@
+# Copy to ~/.config/tiny-dictate/config.toml to customize.
+# Every field is optional; sensible defaults are used if omitted.
+
+[general]
+# socket_path = "/run/user/1000/tiny-dictate.sock"
+# models_dir = "~/.local/share/tiny-dictate/models"
+ws_port = 47153
+history_limit = 20
+max_recording_secs = 120.0
+
+[languages]
+# "auto" listens for all `active` languages simultaneously using tinylid,
+# or pin a single code like "fi" or "en".
+mode = "auto"
+active = ["fi", "en"]
+default = "fi"
+sticky_fallback = true
+early_detect_speech_secs = 0.85
+early_confidence = 0.72
+final_confidence = 0.58
+
+[audio]
+# Capture source: "mic" | "mic_and_system" | "system"
+source = "mic"
+# PipeWire node name or serial (omit for KDE's current default microphone).
+# target = "alsa_input.usb-..."
+# Optional monitor source for system audio (omit for @DEFAULT_MONITOR@).
+# system_target = "..."
+latency = "40ms"
+# Play subtle PipeWire audio chimes on start / stop / cancel.
+chimes_enabled = true
+chimes_volume = 0.35
+
+[engine]
+threads = 0
+beam = 4
+low_cpu = false
+use_tinypar = false
+auto_stop_on_eou = false
+eou_threshold = 0.82
+# Custom words/names boosted by TinyASR's built-in context biasing:
+context_phrases = ["CachyOS", "Wayland", "Plasma", "TinyASR", "Ghostty"]
+context_score = 1.3
+
+[output]
+# "paste" | "paste_terminal" | "clipboard" | "command" | "none"
+mode = "paste"
+paste_shortcut = "ctrl+v"
+paste_delay_ms = 35
+restore_clipboard = false
+restore_delay_ms = 250
+# hook_command = "tee -a ~/dictation-log.txt"
+
+[archive]
+# Autosave finalized dictations as Markdown for periodic AI cleanup/review.
+enabled = true
+# Defaults to ~/.local/share/tiny-dictate/archive when omitted:
+# dir = "~/Documents/Dictations"
+# "daily" -> YYYY-MM-DD.md | "per_entry" -> YYYY-MM-DD_HH-MM-SS_lang.md
+layout = "daily"
+min_chars = 0
+# Persist Recent Dictations across daemon restarts.
+persist_history = true
+
+[diarization]
+# Voice-based speaker diarization (lazy-loads WeSpeaker ResNet34-LM ONNX; 0 RAM when false).
+enabled = false
+# Meeting mode: lifts 120s cap (0.0 = unlimited), skips Ctrl+V auto-paste, streams incremental Markdown to archive.
+meeting_mode = false
+meeting_max_secs = 0.0
+similarity_threshold = 0.48
+max_speakers = 8
+you_label = "You"
+# Optional: set your enrolled voiceprint name + enable safe passive adaptation across rooms/mics
+# owner_voice = "Alice"
+auto_adapt_owner = false
+
+[ai]
+# Optional CLI command reading prompt+transcript on stdin and printing cleaned Markdown to stdout
+# (leave commented out to use 1-click "Copy AI Prompt" with no local LLM required):
+# cleanup_command = "tiny-dictate-cleanup --compare"
+# prompt_template = "Clean up this transcript:\n\n{transcript}"
+# Local vision model used for Meeting Attachments analysis (via http://127.0.0.1:8181):
+vision_model = "Qwen3-VL-8B-Vision"
+# Off by default: analyze attachments sequentially after Stop to avoid GPU model switching while recording.
+auto_analyze_live = false
+
+[shortcuts]
+# Opt-in native KDE Plasma 6 Hold-to-Talk via xdg-desktop-portal GlobalShortcuts.
+portal_enabled = false
+ptt_trigger = "LOGO+ALT+d"
+toggle_trigger = ""
+cycle_lang_trigger = ""
+# Opt-in global shortcut for capturing a screenshot into the active meeting (disabled by default;
+# leave trigger empty or pick a shortcut that does not conflict with existing desktop bindings).
+capture_attachment_enabled = false
+capture_attachment_trigger = ""
+
+[pipeline]
+trailing_space = false
+# [pipeline.replacements]
+# "tiny asr" = "TinyASR"
