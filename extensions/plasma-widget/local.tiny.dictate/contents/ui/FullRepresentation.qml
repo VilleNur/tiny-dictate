@@ -731,6 +731,7 @@ PlasmaExtras.Representation {
                     readonly property bool summaryOutdated: applet.isAiSummaryOutdated(historyItem.entryId)
                     readonly property var aiResult: applet.aiResults[String(historyItem.entryId)] || null
                     readonly property var aiVariants: historyItem.aiResult ? (historyItem.aiResult.variants || []) : []
+                    readonly property bool aiIsComparison: !!(historyItem.aiResult && (historyItem.aiResult.isComparison === true || historyItem.aiVariants.length > 1))
                     readonly property var aiWarnings: historyItem.aiResult ? (historyItem.aiResult.warnings || []) : []
                     readonly property int aiSelectedIdx: historyItem.aiResult
                         ? Math.min(historyItem.aiResult.selectedIdx || 0, Math.max(0, historyItem.aiVariants.length - 1))
@@ -1165,9 +1166,20 @@ PlasmaExtras.Representation {
 
                                     PlasmaComponents.Label {
                                         textFormat: Text.PlainText
-                                        text: historyItem.aiVariants.length > 1
-                                            ? i18n("AI Comparison (%1 models)", historyItem.aiVariants.length)
-                                            : i18n("AI Cleaned (%1)", historyItem.selectedAiVariant ? applet.shortModelLabel(historyItem.selectedAiVariant.label) : "")
+                                        text: {
+                                            if (historyItem.aiVariants.length > 1) {
+                                                return i18n("AI Comparison (%1 models)", historyItem.aiVariants.length)
+                                            }
+                                            const sel = historyItem.selectedAiVariant
+                                            const lbl = sel ? applet.shortModelLabel(sel.label) : ""
+                                            const dur = (sel && sel.duration_secs !== null && sel.duration_secs !== undefined)
+                                                ? (" · " + Number(sel.duration_secs).toFixed(1) + "s")
+                                                : ""
+                                            if (historyItem.aiIsComparison) {
+                                                return i18n("AI Comparison (1 ok · %1%2)", lbl, dur)
+                                            }
+                                            return i18n("AI Cleaned (%1%2)", lbl, dur)
+                                        }
                                         font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                                         font.bold: true
                                         color: Kirigami.Theme.positiveTextColor
@@ -1370,7 +1382,7 @@ PlasmaExtras.Representation {
                                     }
 
                                     PlasmaComponents.Button {
-                                        visible: historyItem.aiVariants.length > 1
+                                        visible: historyItem.aiIsComparison
                                             && historyItem.selectedAiVariant !== null
                                             && applet.modelPresetForLabel(historyItem.selectedAiVariant.label).length > 0
                                         flat: true

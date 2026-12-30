@@ -33,6 +33,7 @@ MODELS = {
     "poro3": "Poro-3-35B-A3B.i1-Q4_K_M",
 }
 DEFAULT_COMPARE_MODELS = ("gemma", "qwen", "poro", "gemma12")
+QUICK_COMPARE_MODELS = ("gemma", "gemma12")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8181
 DEFAULT_KEY_FILE = Path.home() / ".local/share/local-ai/key"
@@ -436,28 +437,46 @@ def cleanup(model_id, raw_stdin_bytes, evidence=None):
     return "\n\n".join(cleaned)
 
 
-def run(argv=None):
+def build_arg_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--model", choices=MODELS, default="gemma")
     mode.add_argument(
         "--compare",
         action="store_true",
-        help="Return the four standard local model versions sequentially with timings.",
+        help=(
+            "Compare local models sequentially with timings "
+            "(4 standard models by default, or 2 Gemmas with --quick; add --include-poro3 for Poro 3 35B)."
+        ),
+    )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="With --compare, run only Gemma 4 E4B and Gemma 4 12B (plus Poro 3 35B with --include-poro3).",
     )
     parser.add_argument(
         "--include-poro3",
         action="store_true",
-        help="Include Poro 3 35B-A3B alongside the four standard models (requires --compare).",
+        help="Include Poro 3 35B-A3B alongside the selected comparison models (requires --compare).",
     )
     parser.add_argument(
         "--visual-evidence",
         default=None,
         help="Optional path to a Visual Evidence Interface v1 JSON snapshot (mode 0600).",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def validate_args(args):
+    if args.quick and not args.compare:
+        raise RuntimeError("--quick can only be used together with --compare.")
     if args.include_poro3 and not args.compare:
         raise RuntimeError("--include-poro3 can only be used together with --compare.")
+
+
+def run(argv=None):
+    args = build_arg_parser().parse_args(argv)
+    validate_args(args)
     raw_bytes = sys.stdin.buffer.read()
     if not raw_bytes.strip():
         raise RuntimeError("Expected the cleanup prompt and transcript on stdin.")
@@ -467,7 +486,7 @@ def run(argv=None):
     versions = []
     errors = []
     if args.compare:
-        keys = list(DEFAULT_COMPARE_MODELS)
+        keys = list(QUICK_COMPARE_MODELS if args.quick else DEFAULT_COMPARE_MODELS)
         if args.include_poro3:
             keys.append("poro3")
         target_models = [MODELS[k] for k in keys]

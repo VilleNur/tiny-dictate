@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
@@ -16,6 +17,7 @@ ColumnLayout {
     property bool allowAnalyze: true
 
     property string editingId: ""
+    property string previewZoomMode: "fit"
     property string confirmRemoveId: ""
     property string editTitle: ""
     property string editComment: ""
@@ -36,9 +38,11 @@ ColumnLayout {
     function openEditor(att) {
         if (panel.editingId === att.id) {
             panel.editingId = ""
+            panel.previewZoomMode = "fit"
             return
         }
         panel.editingId = att.id
+        panel.previewZoomMode = "fit"
         panel.editTitle = att.title || ""
         panel.editComment = att.comment || ""
         panel.editTsText = panel.applet.formatMmSs(att.timestamp_secs || 0)
@@ -122,6 +126,7 @@ ColumnLayout {
                         Image {
                             anchors.fill: parent
                             asynchronous: true
+                            autoTransform: true
                             cache: false
                             fillMode: Image.PreserveAspectCrop
                             sourceSize.width: 92
@@ -223,7 +228,7 @@ ColumnLayout {
                 // Compact preview of analyzed summary when collapsed
                 PlasmaComponents.Label {
                     textFormat: Text.PlainText
-                    visible: !attCard.isEditing && attCard.modelData.analysis && (attCard.modelData.analysis.summary || "").length > 0
+                    visible: !attCard.isEditing && !!attCard.modelData.analysis && (attCard.modelData.analysis.summary || "").length > 0
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
@@ -291,11 +296,131 @@ ColumnLayout {
                     }
                 }
 
-                // Inline review & edit form (title, timestamp, comment, extracted OCR, visual observations, uncertainty)
+                // Inline review & edit form (full-res zoomable original preview alongside editable title, timestamp, comment, OCR, observations, uncertainty)
                 ColumnLayout {
                     visible: attCard.isEditing
                     Layout.fillWidth: true
                     spacing: 4
+
+                    // Inline original-image inspector (loads validated stored original lazily while editing)
+                    Rectangle {
+                        id: previewBox
+                        readonly property string fullImageUrl: attCard.isEditing ? panel.fileUrlFor(attCard.modelData, false) : ""
+                        visible: fullImageUrl.length > 0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Kirigami.Units.gridUnit * 11
+                        radius: 4
+                        clip: true
+                        color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.06)
+                        border.width: 1
+                        border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.14)
+
+                        Flickable {
+                            id: previewFlick
+                            objectName: "previewFlick"
+                            anchors.fill: parent
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: panel.previewZoomMode !== "fit"
+                            contentWidth: Math.max(width, previewImg.width)
+                            contentHeight: Math.max(height, previewImg.height)
+
+                            Item {
+                                id: previewContent
+                                objectName: "previewContent"
+                                width: previewFlick.contentWidth
+                                height: previewFlick.contentHeight
+
+                                Image {
+                                    id: previewImg
+                                    objectName: "previewImg"
+                                    anchors.centerIn: parent
+                                    asynchronous: true
+                                    autoTransform: true
+                                    cache: false
+                                    smooth: true
+                                    source: previewBox.fullImageUrl
+                                    fillMode: Image.PreserveAspectFit
+                                    readonly property real zoomScale: panel.previewZoomMode === "200"
+                                        ? 2.0
+                                        : (panel.previewZoomMode === "100" ? 1.0 : 0.0)
+                                    width: panel.previewZoomMode === "fit"
+                                        ? previewFlick.width
+                                        : (implicitWidth > 0 ? Math.round(implicitWidth * zoomScale) : previewFlick.width)
+                                    height: panel.previewZoomMode === "fit"
+                                        ? previewFlick.height
+                                        : (implicitHeight > 0 ? Math.round(implicitHeight * zoomScale) : previewFlick.height)
+                                }
+                            }
+                        }
+                    }
+
+                    QQC2.ButtonGroup {
+                        id: zoomButtonGroup
+                        exclusive: true
+                    }
+
+                    RowLayout {
+                        visible: previewBox.visible
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        PlasmaComponents.Button {
+                            id: zoomFitBtn
+                            objectName: "zoomFitBtn"
+                            QQC2.ButtonGroup.group: zoomButtonGroup
+                            flat: true
+                            checkable: true
+                            checked: panel.previewZoomMode === "fit"
+                            text: i18n("Fit")
+                            onClicked: {
+                                panel.previewZoomMode = "fit"
+                                previewFlick.contentX = 0
+                                previewFlick.contentY = 0
+                            }
+                        }
+
+                        PlasmaComponents.Button {
+                            id: zoom100Btn
+                            objectName: "zoom100Btn"
+                            QQC2.ButtonGroup.group: zoomButtonGroup
+                            flat: true
+                            checkable: true
+                            checked: panel.previewZoomMode === "100"
+                            text: i18n("100%")
+                            PlasmaComponents.ToolTip.text: i18n("Inspect stored original at 1:1 native pixel resolution (drag to pan)")
+                            PlasmaComponents.ToolTip.visible: hovered
+                            onClicked: panel.previewZoomMode = "100"
+                        }
+
+                        PlasmaComponents.Button {
+                            id: zoom200Btn
+                            objectName: "zoom200Btn"
+                            QQC2.ButtonGroup.group: zoomButtonGroup
+                            flat: true
+                            checkable: true
+                            checked: panel.previewZoomMode === "200"
+                            text: i18n("200%")
+                            PlasmaComponents.ToolTip.text: i18n("Zoom 2× into stored original to verify small digits or handwriting (drag to pan)")
+                            PlasmaComponents.ToolTip.visible: hovered
+                            onClicked: panel.previewZoomMode = "200"
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        PlasmaComponents.Button {
+                            flat: true
+                            icon.name: "document-open-symbolic"
+                            text: i18n("Open Original")
+                            PlasmaComponents.ToolTip.text: i18n("Open validated archived image in system viewer")
+                            PlasmaComponents.ToolTip.visible: hovered
+                            onClicked: {
+                                if (previewBox.fullImageUrl) {
+                                    Qt.openUrlExternally(previewBox.fullImageUrl)
+                                }
+                            }
+                        }
+                    }
 
                     RowLayout {
                         Layout.fillWidth: true

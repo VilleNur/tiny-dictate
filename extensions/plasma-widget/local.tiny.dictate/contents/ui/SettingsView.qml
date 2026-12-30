@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
+import "AiPresets.js" as AiPresets
 import "SummaryNav.js" as SummaryNav
 
 // Unified in-widget Settings screen: every feature can be toggled on/off live without editing config.toml.
@@ -330,12 +331,39 @@ PlasmaComponents.ScrollView {
                     spacing: 4
 
                     PlasmaComponents.Button {
+                        id: quickCompareBtn
                         checkable: true
-                        checked: applet.currentAiPreset() === "compare" || applet.currentAiPreset() === "compare5"
-                        text: applet.currentAiPreset() === "compare5" ? i18n("Compare (5)") : i18n("Compare All")
+                        checked: AiPresets.isQuickComparePreset(applet.currentAiPreset())
+                        text: applet.currentAiPreset() === "compare_quick_poro3"
+                            ? i18n("Quick Compare (3)")
+                            : i18n("Quick Compare")
+                        PlasmaComponents.ToolTip.text: i18n("Fast comparison of Gemma E4B and Gemma 12B (plus optional Poro 3 35B)")
+                        PlasmaComponents.ToolTip.visible: hovered
+                        onClicked: {
+                            if (!AiPresets.isQuickComparePreset(applet.currentAiPreset())) {
+                                applet.updateSettings({ ai_cleanup_command: applet.aiHelperCommand("compare_quick") })
+                            }
+                            quickCompareBtn.checked = Qt.binding(function() {
+                                return AiPresets.isQuickComparePreset(applet.currentAiPreset())
+                            })
+                        }
+                    }
+
+                    PlasmaComponents.Button {
+                        id: compareAllBtn
+                        checkable: true
+                        checked: AiPresets.isStandardComparePreset(applet.currentAiPreset())
+                        text: applet.currentAiPreset() === "compare5" ? i18n("Compare All (5)") : i18n("Compare All")
                         PlasmaComponents.ToolTip.text: i18n("Run local models sequentially (Gemma E4B, Qwen 9B, Poro 2 8B, Gemma 12B — plus optional Poro 3 35B) to compare quality and speed")
                         PlasmaComponents.ToolTip.visible: hovered
-                        onClicked: applet.updateSettings({ ai_cleanup_command: applet.aiHelperCommand("compare") })
+                        onClicked: {
+                            if (!AiPresets.isStandardComparePreset(applet.currentAiPreset())) {
+                                applet.updateSettings({ ai_cleanup_command: applet.aiHelperCommand("compare") })
+                            }
+                            compareAllBtn.checked = Qt.binding(function() {
+                                return AiPresets.isStandardComparePreset(applet.currentAiPreset())
+                            })
+                        }
                     }
 
                     PlasmaComponents.Button {
@@ -395,15 +423,17 @@ PlasmaComponents.ScrollView {
 
                 PlasmaComponents.CheckBox {
                     visible: !!applet.settings.ai_helper_path
-                        && (applet.currentAiPreset() === "compare" || applet.currentAiPreset() === "compare5")
+                        && AiPresets.isComparePreset(applet.currentAiPreset())
                     Layout.fillWidth: true
-                    checked: applet.currentAiPreset() === "compare5"
-                    text: i18n("Include Poro 3 35B in Compare (5 models, slower)")
-                    PlasmaComponents.ToolTip.text: i18n("Adds --include-poro3 to run Poro-3-35B-A3B.i1-Q4_K_M alongside the standard four comparison models")
+                    checked: AiPresets.isPoro3IncludedInCompare(applet.currentAiPreset())
+                    text: AiPresets.isQuickComparePreset(applet.currentAiPreset())
+                        ? i18n("Include Poro 3 35B in Quick Compare (3 models, slower)")
+                        : i18n("Include Poro 3 35B in Compare All (5 models, slower)")
+                    PlasmaComponents.ToolTip.text: AiPresets.isQuickComparePreset(applet.currentAiPreset())
+                        ? i18n("Adds --include-poro3 to run Gemma E4B, Gemma 12B, and Poro 3 35B sequentially")
+                        : i18n("Adds --include-poro3 to run Poro-3-35B-A3B.i1-Q4_K_M alongside the standard four comparison models")
                     PlasmaComponents.ToolTip.visible: hovered
-                    onToggled: applet.updateSettings({
-                        ai_cleanup_command: applet.aiHelperCommand(checked ? "compare5" : "compare")
-                    })
+                    onToggled: applet.toggleComparePoro3(checked)
                 }
 
                 PlasmaComponents.Switch {

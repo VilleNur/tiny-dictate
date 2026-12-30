@@ -4,6 +4,7 @@ import QtWebSockets
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasma5support as Plasma5Support
+import "AiPresets.js" as AiPresets
 
 PlasmoidItem {
     id: root
@@ -331,86 +332,27 @@ PlasmoidItem {
     }
 
     function aiHelperCommand(preset) {
-        const helper = (settings.ai_helper_path || "tiny-dictate-cleanup").trim()
-        if (preset === "compare") return helper + " --compare"
-        if (preset === "compare5") return helper + " --compare --include-poro3"
-        if (preset === "gemma") return helper
-        if (preset === "qwen") return helper + " --model qwen"
-        if (preset === "poro") return helper + " --model poro"
-        if (preset === "gemma12") return helper + " --model gemma12"
-        if (preset === "poro3") return helper + " --model poro3"
-        return ""
+        return AiPresets.aiHelperCommand(preset, settings.ai_helper_path)
     }
 
     function currentAiPreset() {
-        const cmd = (settings.ai_cleanup_command || "").trim()
-        if (!cmd) return "off"
-        const tokens = cmd.split(/\s+/)
-        if (tokens.length === 0) return "custom"
-        const exe = tokens[0].replace(/^["']|["']$/g, "")
-        if (!exe.endsWith("tiny-dictate-cleanup")) return "custom"
-        const args = tokens.slice(1)
-        if (args.length === 0) return "gemma"
-        if (args.length === 1 && args[0] === "--compare") return "compare"
-        if (args.length === 2
-            && ((args[0] === "--compare" && args[1] === "--include-poro3")
-                || (args[0] === "--include-poro3" && args[1] === "--compare"))) {
-            return "compare5"
+        return AiPresets.currentAiPreset(settings.ai_cleanup_command)
+    }
+
+    function toggleComparePoro3(includePoro3) {
+        const nextPreset = AiPresets.presetWithPoro3(currentAiPreset(), !!includePoro3)
+        if (nextPreset) {
+            updateSettings({ ai_cleanup_command: aiHelperCommand(nextPreset) })
         }
-        let modelVal = null
-        if (args.length === 2 && args[0] === "--model") {
-            modelVal = args[1].replace(/^["']|["']$/g, "").toLowerCase()
-        } else if (args.length === 1 && args[0].indexOf("--model=") === 0) {
-            modelVal = args[0].slice(8).replace(/^["']|["']$/g, "").toLowerCase()
-        }
-        if (modelVal === "gemma" || modelVal === "gemma-4-e4b-it-q4_k_m") return "gemma"
-        if (modelVal === "qwen" || modelVal === "qwen3.5-9b-q8_0") return "qwen"
-        if (modelVal === "poro3" || modelVal === "poro-3-35b-a3b.i1-q4_k_m") return "poro3"
-        if (modelVal === "poro" || modelVal === "llama-poro-2-8b-instruct.i1-q6_k") return "poro"
-        if (modelVal === "gemma12" || modelVal === "gemma-4-12b-it-q5_k_m") return "gemma12"
-        return "custom"
     }
 
     function shortModelLabel(label) {
         if (!label) return i18n("Cleaned")
-        const low = label.trim().toLowerCase()
-        if (low === "gemma-4-12b-it-q5_k_m" || low === "gemma12" || low.indexOf("gemma-4-12b") >= 0 || low.indexOf("gemma 4 12b") >= 0 || low.indexOf("gemma 12b") >= 0) {
-            return "Gemma 12B"
-        }
-        if (low === "gemma-4-e4b-it-q4_k_m" || low === "gemma" || low.indexOf("gemma-4-e4b") >= 0 || low.indexOf("gemma 4 e4b") >= 0 || low.indexOf("gemma e4b") >= 0) {
-            return "Gemma E4B"
-        }
-        if (low === "poro-3-35b-a3b.i1-q4_k_m" || low === "poro3" || low.indexOf("poro-3") >= 0 || low.indexOf("poro 3") >= 0 || low.indexOf("poro3") >= 0) {
-            return "Poro 3 35B"
-        }
-        if (low === "llama-poro-2-8b-instruct.i1-q6_k" || low === "poro" || low.indexOf("poro-2") >= 0 || low.indexOf("poro 2") >= 0 || low.indexOf("poro") >= 0) {
-            return "Poro 2 8B"
-        }
-        if (low === "qwen3.5-9b-q8_0" || low === "qwen" || low.indexOf("qwen") >= 0) {
-            return "Qwen 9B"
-        }
-        return label
+        return AiPresets.shortModelLabel(label)
     }
 
     function modelPresetForLabel(label) {
-        if (!label) return ""
-        const low = label.trim().toLowerCase()
-        if (low === "gemma-4-12b-it-q5_k_m" || low === "gemma12" || low.indexOf("gemma-4-12b") >= 0 || low.indexOf("gemma 4 12b") >= 0 || low.indexOf("gemma 12b") >= 0) {
-            return "gemma12"
-        }
-        if (low === "gemma-4-e4b-it-q4_k_m" || low === "gemma" || low.indexOf("gemma-4-e4b") >= 0 || low.indexOf("gemma 4 e4b") >= 0 || low.indexOf("gemma e4b") >= 0) {
-            return "gemma"
-        }
-        if (low === "poro-3-35b-a3b.i1-q4_k_m" || low === "poro3" || low.indexOf("poro-3") >= 0 || low.indexOf("poro 3") >= 0 || low.indexOf("poro3") >= 0) {
-            return "poro3"
-        }
-        if (low === "llama-poro-2-8b-instruct.i1-q6_k" || low === "poro" || low.indexOf("poro-2") >= 0 || low.indexOf("poro 2") >= 0 || low.indexOf("poro") >= 0) {
-            return "poro"
-        }
-        if (low === "qwen3.5-9b-q8_0" || low === "qwen" || low.indexOf("qwen") >= 0) {
-            return "qwen"
-        }
-        return ""
+        return AiPresets.modelPresetForLabel(label)
     }
 
     function formatMmSs(secs) {
@@ -671,10 +613,12 @@ PlasmoidItem {
                     ? msg.variants
                     : [{ label: "Cleaned", duration_secs: null, text: msg.cleaned_text || "" }]
                 const warnings = Array.isArray(msg.warnings) ? msg.warnings : []
+                const isComparison = msg.is_comparison === true || variants.length > 1
                 const attInfo = historyAttachments[String(msg.id)]
                 const next = Object.assign({}, aiResults)
                 next[String(msg.id)] = {
                     variants: variants,
+                    isComparison: isComparison,
                     warnings: warnings,
                     visionDurationSecs: msg.vision_duration_secs !== undefined && msg.vision_duration_secs !== null
                         ? Number(msg.vision_duration_secs)
@@ -684,7 +628,7 @@ PlasmoidItem {
                     selectedIdx: 0
                 }
                 aiResults = next
-                if (variants.length > 1 || warnings.length > 0) {
+                if (isComparison) {
                     aiStatusMessage = warnings.length > 0
                         ? i18n("Comparison finished (%1 ok, %2 warning) — review & pick preferred version", variants.length, warnings.length)
                         : i18n("Comparison ready (%1 models) — review & pick preferred version", variants.length)

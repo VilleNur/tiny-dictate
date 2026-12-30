@@ -259,7 +259,7 @@ pub(super) fn handle_clean_with_ai(
                         let parsed = ai::parse_cleanup_output(&cleaned, &cmd);
                         let is_compare = parsed.variants.len() > 1
                             || !parsed.warnings.is_empty()
-                            || cmd.contains("--compare");
+                            || cmd.split_whitespace().any(|t| t == "--compare");
                         let save_label = if is_compare {
                             "compare".to_string()
                         } else {
@@ -289,6 +289,7 @@ pub(super) fn handle_clean_with_ai(
                             id,
                             cleaned_text: cleaned,
                             variants: parsed.variants,
+                            is_comparison: is_compare,
                             warnings: parsed.warnings,
                             vision_duration_secs: None,
                             saved_file: saved,
@@ -300,6 +301,7 @@ pub(super) fn handle_clean_with_ai(
                             id,
                             cleaned_text: String::new(),
                             variants: Vec::new(),
+                            is_comparison: false,
                             warnings: Vec::new(),
                             vision_duration_secs: None,
                             saved_file: None,
@@ -342,6 +344,7 @@ pub(super) fn handle_clean_with_ai(
                         id,
                         cleaned_text: String::new(),
                         variants: Vec::new(),
+                        is_comparison: false,
                         warnings: Vec::new(),
                         vision_duration_secs: None,
                         saved_file: None,
@@ -441,6 +444,7 @@ pub(super) fn handle_clean_with_ai(
                                 id,
                                 cleaned_text: String::new(),
                                 variants: Vec::new(),
+                                is_comparison: false,
                                 warnings: Vec::new(),
                                 vision_duration_secs: None,
                                 saved_file: None,
@@ -475,6 +479,7 @@ pub(super) fn handle_clean_with_ai(
                 ai::build_prompt_with_meta(&prompt_template, &speech_only, &entry.lang);
             let snapshot_v1 = ai::project_visual_evidence_v1(&working_atts);
             let mut warnings = extra_warnings;
+            let mut has_compare_warning = false;
 
             let use_visual_v1 = ai::is_managed_cleanup_helper(&cmd)
                 && is_default_prompt
@@ -498,6 +503,7 @@ pub(super) fn handle_clean_with_ai(
                             id,
                             cleaned_text: String::new(),
                             variants: Vec::new(),
+                            is_comparison: false,
                             warnings,
                             vision_duration_secs: (vision_secs_total > 0.0)
                                 .then_some(vision_secs_total),
@@ -531,6 +537,9 @@ pub(super) fn handle_clean_with_ai(
                         let parsed = ai::parse_cleanup_output(&raw_v1_out, &cmd);
                         match ai::restore_visual_v1_variants(parsed, &anchors) {
                             Ok((restored_vars, cmp_warnings)) => {
+                                if !cmp_warnings.is_empty() {
+                                    has_compare_warning = true;
+                                }
                                 warnings.extend(cmp_warnings);
                                 restored_vars
                             }
@@ -540,6 +549,7 @@ pub(super) fn handle_clean_with_ai(
                                     id,
                                     cleaned_text: String::new(),
                                     variants: Vec::new(),
+                                    is_comparison: false,
                                     warnings,
                                     vision_duration_secs: (vision_secs_total > 0.0)
                                         .then_some(vision_secs_total),
@@ -557,6 +567,7 @@ pub(super) fn handle_clean_with_ai(
                             id,
                             cleaned_text: String::new(),
                             variants: Vec::new(),
+                            is_comparison: false,
                             warnings,
                             vision_duration_secs: (vision_secs_total > 0.0)
                                 .then_some(vision_secs_total),
@@ -599,6 +610,9 @@ pub(super) fn handle_clean_with_ai(
                     ) {
                         Ok(raw_speech_out) => {
                             let parsed = ai::parse_cleanup_output(&raw_speech_out, &cmd);
+                            if !parsed.warnings.is_empty() {
+                                has_compare_warning = true;
+                            }
                             warnings.extend(parsed.warnings);
                             speech_variants = parsed.variants;
                         }
@@ -608,6 +622,7 @@ pub(super) fn handle_clean_with_ai(
                                 id,
                                 cleaned_text: String::new(),
                                 variants: Vec::new(),
+                                is_comparison: false,
                                 warnings,
                                 vision_duration_secs: (vision_secs_total > 0.0)
                                     .then_some(vision_secs_total),
@@ -653,6 +668,9 @@ pub(super) fn handle_clean_with_ai(
                     ) {
                         Ok(raw_sum_out) => {
                             let parsed_sum = ai::parse_cleanup_output(&raw_sum_out, &cmd);
+                            if !parsed_sum.warnings.is_empty() {
+                                has_compare_warning = true;
+                            }
                             warnings.extend(parsed_sum.warnings);
                             if speech_variants.is_empty() {
                                 parsed_sum
@@ -718,6 +736,7 @@ pub(super) fn handle_clean_with_ai(
                                     id,
                                     cleaned_text: String::new(),
                                     variants: Vec::new(),
+                                    is_comparison: false,
                                     warnings,
                                     vision_duration_secs: (vision_secs_total > 0.0)
                                         .then_some(vision_secs_total),
@@ -753,8 +772,8 @@ pub(super) fn handle_clean_with_ai(
             clear_slot();
 
             let is_compare = final_variants.len() > 1
-                || !warnings.is_empty()
-                || cmd.contains("--compare");
+                || has_compare_warning
+                || cmd.split_whitespace().any(|t| t == "--compare");
             let full_markdown = if is_compare {
                 let mut sections: Vec<String> = final_variants
                     .iter()
@@ -809,6 +828,7 @@ pub(super) fn handle_clean_with_ai(
                 id,
                 cleaned_text: full_markdown,
                 variants: final_variants,
+                is_comparison: is_compare,
                 warnings,
                 vision_duration_secs: (vision_secs_total > 0.0).then_some(vision_secs_total),
                 saved_file: saved,

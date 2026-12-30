@@ -507,6 +507,139 @@ test("11. Untrusted HTML/img payloads are neutralized and all QML labels declare
         attPanel.includes("SummaryNav.buildSafeAttachmentFileUrl("),
         "AttachmentPanel.qml must validate image and thumbnail URLs through SummaryNav.buildSafeAttachmentFileUrl"
     )
+    assert.ok(
+        attPanel.includes("panel.fileUrlFor(attCard.modelData, false)") && attPanel.includes("previewZoomMode"),
+        "AttachmentPanel.qml inline full-resolution zoom inspector must use validated fileUrlFor(..., false)"
+    )
+})
+
+// 13. Targeted review jump & citations for an ambiguous chart + handwritten identifier
+//     with Finnish VAT expressions and bilingual FI/EN speech
+test("12. Ambiguous chart + handwritten ID review jump, Finnish VAT text, and bilingual speech", () => {
+    const reviewAtts = [
+        {
+            id: "att-chart-1",
+            timestamp_secs: 75.0,
+            filename: "attachment-001.png",
+            title: "Q3 Revenue Chart",
+            include_in_ai: true,
+        },
+        {
+            id: "att-hand-2",
+            timestamp_secs: 160.2,
+            filename: "attachment-002.jpg",
+            title: "Handwritten Ref Note",
+            include_in_ai: true,
+        },
+        {
+            id: "att-excl-3",
+            timestamp_secs: 210.0,
+            filename: "attachment-003.webp",
+            title: "Excluded Whiteboard",
+            include_in_ai: false,
+        },
+    ]
+
+    const doc = [
+        "# Meeting Summary",
+        "",
+        "## Summary",
+        "Käsiteltiin Q3-myyntikaaviota ja käsin kirjoitettua viitenumeroa. Hinta on 1 250,00 € (ALV 25,5 %; veroton hinta ilman alvia, vienti alv 0).",
+        "",
+        "## Important Figures and Dates",
+        "| Item | Value | Source |",
+        "|---|---|---|",
+        "| Q3 revenue bar | Unlabeled (~42k EUR) | Attachment 1 [01:15] |",
+        "| Invoice net price | 1 250,00 € (ilman alvia, ALV 25,5 %) | Spoken |",
+        "",
+        "## Visual Material",
+        "### Attachment 1 — Q3 Revenue Chart [01:15]",
+        "",
+        "Bar chart with unlabeled Q3 bar.",
+        "",
+        "### Attachment 2 — Handwritten Ref Note [02:40]",
+        "",
+        "Handwritten reference number.",
+        "",
+        "## Open Questions",
+        "- Attachment 1 [01:15] · Chart — Q3 bar value is ambiguous because no exact numeric label is shown; verify against original.",
+        "- Attachment 2 [02:40] · OCR — Handwritten identifier 241851 (possibly 741851) is blurred; verify against original.",
+        "- Excluded hallucination check: Attachment 3 [03:30] should not produce a link.",
+        "",
+        "---",
+        "",
+        "## Cleaned Transcript",
+        "",
+        "**Matti:** Katsotaan Q3-kaaviota, ja tarkistetaan että ALV 25,5 % on eritelty ilman alvia, mutta EU-myynti menee alv 0 -kannalla.",
+        "**Anna:** Agreed, let's also double-check the handwritten reference 741851 — maybe mention Attachment 3 [03:30] later.",
+        "## Open Questions",
+        "- Spoken fake open question must be ignored.",
+    ].join("\n")
+
+    const q = SummaryNav.findOpenQuestions(doc)
+    assert.ok(q, "expected Open Questions jump target")
+    assert.equal(q.itemCount, 3)
+    assert.equal(doc.slice(q.charStart, q.lineEnd), "## Open Questions")
+    assert.ok(q.charStart < doc.indexOf("## Cleaned Transcript"), "jump target must stay strictly in summary")
+
+    const cited = SummaryNav.resolveCitedAttachments(doc, reviewAtts, ATT_DIR)
+    assert.deepEqual(
+        cited.map(c => ({ idx: c.index, id: c.id, ts: c.timestampMmSs, url: c.fileUrl })),
+        [
+            { idx: 1, id: "att-chart-1", ts: "01:15", url: `file://${ATT_DIR}/attachment-001.png` },
+            { idx: 2, id: "att-hand-2", ts: "02:40", url: `file://${ATT_DIR}/attachment-002.jpg` },
+        ]
+    )
+})
+
+// 14. Duplicate indices, shared timestamps across distinct attachments, and duplicate stored IDs
+test("13. Shared timestamps resolve uniquely while duplicate citations deduplicate and conflicting/duplicate IDs are rejected", () => {
+    const sharedTsAtts = [
+        {
+            id: "att-same-ts-1",
+            timestamp_secs: 75.1,
+            filename: "attachment-001.png",
+            title: "Chart page 1",
+            include_in_ai: true,
+        },
+        {
+            id: "att-same-ts-2",
+            timestamp_secs: 75.8,
+            filename: "attachment-002.png",
+            title: "Handwritten note",
+            include_in_ai: true,
+        },
+    ]
+
+    const docSameTs = [
+        "# Meeting Summary",
+        "",
+        "## Open Questions",
+        "- Attachment 1 [01:15] · Chart — Unlabeled peak value.",
+        "- Attachment 2 [01:15] · OCR — Blurred handwritten reference.",
+        "- Repeat citation of Attachment 1, 01:15 should deduplicate cleanly.",
+        "",
+        "---",
+        "",
+        "## Cleaned Transcript",
+    ].join("\n")
+
+    const resolved = SummaryNav.resolveCitedAttachments(docSameTs, sharedTsAtts, ATT_DIR)
+    assert.deepEqual(
+        resolved.map(c => ({ idx: c.index, id: c.id, ts: c.timestampMmSs, url: c.fileUrl })),
+        [
+            { idx: 1, id: "att-same-ts-1", ts: "01:15", url: `file://${ATT_DIR}/attachment-001.png` },
+            { idx: 2, id: "att-same-ts-2", ts: "01:15", url: `file://${ATT_DIR}/attachment-002.png` },
+        ]
+    )
+
+    // Duplicate stored IDs must be rejected as ambiguous
+    const dupIdAtts = [
+        { id: "dup-id", timestamp_secs: 75.0, filename: "attachment-001.png", title: "A", include_in_ai: true },
+        { id: "dup-id", timestamp_secs: 160.0, filename: "attachment-002.png", title: "B", include_in_ai: true },
+    ]
+    const docDupId = "# Meeting Summary\n\n## Open Questions\n- Attachment 1 [01:15]\n- Attachment 2 [02:40]\n\n---\n\n## Cleaned Transcript"
+    assert.deepEqual(SummaryNav.resolveCitedAttachments(docDupId, dupIdAtts, ATT_DIR), [])
 })
 
 console.log(`\nALL ${passed} SUMMARY NAVIGATION TESTS PASSED!`)

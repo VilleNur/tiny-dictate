@@ -392,6 +392,8 @@ pub enum DaemonEvent {
         cleaned_text: String,
         #[serde(default)]
         variants: Vec<AiCleanupVariant>,
+        #[serde(default)]
+        is_comparison: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -448,4 +450,45 @@ pub enum DaemonEvent {
     Error {
         message: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ai_cleanup_finished_is_comparison_defaults_false_for_legacy_json() {
+        let legacy = r#"{"event":"ai_cleanup_finished","id":7,"cleaned_text":"ok","warnings":["Vision VRAM notice"]}"#;
+        let ev: DaemonEvent = serde_json::from_str(legacy).expect("deserialize legacy event");
+        match ev {
+            DaemonEvent::AiCleanupFinished {
+                id,
+                is_comparison,
+                warnings,
+                ..
+            } => {
+                assert_eq!(id, 7);
+                assert!(!is_comparison);
+                assert_eq!(warnings, vec!["Vision VRAM notice"]);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let cmp_json = serde_json::to_string(&DaemonEvent::AiCleanupFinished {
+            id: 8,
+            cleaned_text: "ok".to_string(),
+            variants: Vec::new(),
+            is_comparison: true,
+            warnings: vec!["model failed".to_string()],
+            vision_duration_secs: None,
+            saved_file: None,
+            error: None,
+        })
+        .unwrap();
+        let ev2: DaemonEvent = serde_json::from_str(&cmp_json).unwrap();
+        match ev2 {
+            DaemonEvent::AiCleanupFinished { is_comparison, .. } => assert!(is_comparison),
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
 }

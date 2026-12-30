@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Offline regression tests for scripts/tiny-dictate-cleanup using a mock localhost router."""
 import http.server
+import importlib.machinery
+import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -11,6 +14,10 @@ import unittest
 from pathlib import Path
 
 HELPER = Path(__file__).resolve().parent / "tiny-dictate-cleanup"
+AI_PRESETS_JS = (
+    Path(__file__).resolve().parent.parent
+    / "extensions/plasma-widget/local.tiny.dictate/contents/ui/AiPresets.js"
+)
 
 
 ALL_MOCK_MODELS = [
@@ -211,6 +218,118 @@ class CleanupHelperTests(unittest.TestCase):
         res = self.run_helper(["--include-poro3"], "H:\ntavataan tampereella")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("--include-poro3", res.stderr.decode())
+
+    def test_quick_compare_two_and_three_models_in_order(self):
+        header = "MODIFIED DEFAULT PROMPT V2\n\nTranscript:\n"
+        transcript = "**Aino:** tavataan tampereella\n\n> ★ [00:15] Muistio\n\n**Bob:** ok"
+        env = {
+            "TINY_DICTATE_PROMPT_MODE": "default",
+            "TINY_DICTATE_HEADER_BYTES": str(len(header.encode("utf-8"))),
+        }
+
+        # 2-model Quick Compare: Gemma E4B -> Gemma 12B
+        res2 = self.run_helper(["--compare", "--quick"], header + transcript, env)
+        self.assertEqual(res2.returncode, 0, res2.stderr.decode())
+        out2 = res2.stdout.decode("utf-8")
+        idx_g4 = out2.find("# gemma-4-E4B-it-Q4_K_M (")
+        idx_g12 = out2.find("# gemma-4-12b-it-Q5_K_M (")
+        self.assertGreaterEqual(idx_g4, 0)
+        self.assertGreater(idx_g12, idx_g4)
+        self.assertNotIn("# Qwen3.5-9B-Q8_0 (", out2)
+        self.assertNotIn("# Llama-Poro-2-8B-Instruct.i1-Q6_K (", out2)
+        self.assertNotIn("# Poro-3-35B-A3B.i1-Q4_K_M (", out2)
+        self.assertEqual(out2.count("**Summary**"), 2)
+
+        # 3-model Quick Compare with Poro 3: Gemma E4B -> Gemma 12B -> Poro 3 35B
+        res3 = self.run_helper(
+            ["--compare", "--quick", "--include-poro3"], header + transcript, env
+        )
+        self.assertEqual(res3.returncode, 0, res3.stderr.decode())
+        out3 = res3.stdout.decode("utf-8")
+        idx3_g4 = out3.find("# gemma-4-E4B-it-Q4_K_M (")
+        idx3_g12 = out3.find("# gemma-4-12b-it-Q5_K_M (")
+        idx3_p3 = out3.find("# Poro-3-35B-A3B.i1-Q4_K_M (")
+        self.assertGreaterEqual(idx3_g4, 0)
+        self.assertGreater(idx3_g12, idx3_g4)
+        self.assertGreater(idx3_p3, idx3_g12)
+        self.assertNotIn("# Qwen3.5-9B-Q8_0 (", out3)
+        self.assertNotIn("# Llama-Poro-2-8B-Instruct.i1-Q6_K (", out3)
+        self.assertEqual(out3.count("**Summary**"), 3)
+
+    def test_quick_without_compare_errors_cleanly(self):
+        for bad_args in (
+            ["--quick"],
+            ["--quick", "--include-poro3"],
+            ["--quick", "--model", "gemma"],
+        ):
+            res = self.run_helper(bad_args, "H:\ntavataan tampereella")
+            self.assertNotEqual(res.returncode, 0, f"expected failure for {bad_args}")
+            self.assertIn("--quick", res.stderr.decode())
+
+    def test_quick_compare_partial_failure_returns_one_model_and_warning(self):
+        self.state.fail_model = "gemma-4-12b-it-Q5_K_M"
+        header = "H:\n"
+        transcript = "tavataan tampereella"
+        res = self.run_helper(
+            ["--compare", "--quick"],
+            header + transcript,
+            {
+                "TINY_DICTATE_PROMPT_MODE": "default",
+                "TINY_DICTATE_HEADER_BYTES": str(len(header.encode("utf-8"))),
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stderr.decode())
+        out = res.stdout.decode("utf-8")
+        self.assertIn("# gemma-4-E4B-it-Q4_K_M (", out)
+        self.assertNotIn("# gemma-4-12b-it-Q5_K_M (", out)
+        self.assertIn("> Comparison incomplete. gemma-4-12b-it-Q5_K_M:", out)
+
+    def test_all_ai_presets_commands_parse_cleanly_in_reference_helper(self):
+        # Load reference helper module directly to run its exact argument parser + validator.
+        loader = importlib.machinery.SourceFileLoader("tiny_dictate_cleanup_ref", str(HELPER))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        parser = mod.build_arg_parser()
+
+        # Generate every preset command from the actual widget AiPresets.js source via Node.
+        js_code = (
+            "const fs = require('fs');"
+            f"const src = fs.readFileSync({json.dumps(str(AI_PRESETS_JS))}, 'utf8')"
+            ".replace(/^\\.pragma library\\r?\\n/, '');"
+            "const api = new Function(src + '\\nreturn { aiHelperCommand };')();"
+            "const presets = ['compare_quick','compare_quick_poro3','compare','compare5','gemma','gemma12','poro','poro3','qwen'];"
+            "const out = {};"
+            "for (const p of presets) out[p] = api.aiHelperCommand(p, '/opt/bin/tiny-dictate-cleanup');"
+            "console.log(JSON.stringify(out));"
+        )
+        node_res = subprocess.run(
+            ["node", "-e", js_code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+            timeout=10,
+        )
+        commands = json.loads(node_res.stdout.decode("utf-8"))
+        self.assertEqual(len(commands), 9)
+        for preset, cmd in commands.items():
+            tokens = shlex.split(cmd)
+            self.assertEqual(tokens[0], "/opt/bin/tiny-dictate-cleanup", f"preset={preset}")
+            parsed = parser.parse_args(tokens[1:])
+            mod.validate_args(parsed)
+            if preset == "compare_quick":
+                self.assertTrue(parsed.compare and parsed.quick and not parsed.include_poro3)
+            elif preset == "compare_quick_poro3":
+                self.assertTrue(parsed.compare and parsed.quick and parsed.include_poro3)
+            elif preset == "compare":
+                self.assertTrue(parsed.compare and not parsed.quick and not parsed.include_poro3)
+            elif preset == "compare5":
+                self.assertTrue(parsed.compare and not parsed.quick and parsed.include_poro3)
+            else:
+                self.assertFalse(parsed.compare)
+                self.assertFalse(parsed.quick)
+                self.assertFalse(parsed.include_poro3)
+                self.assertEqual(parsed.model, preset)
 
     def test_individual_poro2_poro3_and_gemma12_flags(self):
         header = "H:\n"
