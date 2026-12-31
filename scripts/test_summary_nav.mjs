@@ -695,6 +695,12 @@ test("14. Recent Dictations formats today vs earlier date, recording length, and
         fullQml.includes("type: Kirigami.MessageType.Information"),
         "non-error delete notices must render in an Information banner rather than the red Error box"
     )
+    assert.ok(
+        fullQml.includes('onVisibleChanged: if (!visible) { applet.lastError = ""; visible = Qt.binding(() => applet.lastError.length > 0) }') &&
+        fullQml.includes('onVisibleChanged: if (!visible) { applet.lastNotice = ""; visible = Qt.binding(() => applet.lastNotice.length > 0) }') &&
+        fullQml.includes('onVisibleChanged: if (!visible) { applet.aiStatusMessage = ""; visible = Qt.binding(() => applet.aiStatusMessage.length > 0) }'),
+        "closing an InlineMessage must restore its visible binding via Qt.binding"
+    )
 })
 
 console.log(`\nALL ${passed} SUMMARY NAVIGATION TESTS PASSED!`)

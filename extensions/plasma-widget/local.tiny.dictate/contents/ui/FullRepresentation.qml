@@ -232,7 +232,7 @@ PlasmaExtras.Representation {
             type: Kirigami.MessageType.Error
             text: SummaryNav.escapeRichText(applet.lastError)
             showCloseButton: true
-            onVisibleChanged: if (!visible) applet.lastError = ""
+            onVisibleChanged: if (!visible) { applet.lastError = ""; visible = Qt.binding(() => applet.lastError.length > 0) }
         }
 
         // Informational note banner (e.g. older AI copies kept during delete).
@@ -242,7 +242,7 @@ PlasmaExtras.Representation {
             type: Kirigami.MessageType.Information
             text: SummaryNav.escapeRichText(applet.lastNotice)
             showCloseButton: true
-            onVisibleChanged: if (!visible) applet.lastNotice = ""
+            onVisibleChanged: if (!visible) { applet.lastNotice = ""; visible = Qt.binding(() => applet.lastNotice.length > 0) }
         }
 
         // Positive status banner (e.g. voiceprint saved, AI cleaned note saved).
@@ -252,7 +252,7 @@ PlasmaExtras.Representation {
             type: Kirigami.MessageType.Positive
             text: SummaryNav.escapeRichText(applet.aiStatusMessage)
             showCloseButton: true
-            onVisibleChanged: if (!visible) applet.aiStatusMessage = ""
+            onVisibleChanged: if (!visible) { applet.aiStatusMessage = ""; visible = Qt.binding(() => applet.aiStatusMessage.length > 0) }
         }
 
         // Unified Settings screen (replaces main body when gear icon is toggled).
