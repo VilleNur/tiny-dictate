@@ -348,7 +348,7 @@ PlasmaExtras.Representation {
             }
 
             PlasmaComponents.ToolButton {
-                enabled: !full.isOffline && !applet.settings.meeting_mode
+                enabled: !full.isOffline && !full.isListening && !full.isFinalizing && !applet.settings.meeting_mode
                 checkable: true
                 checked: !!applet.settings.auto_stop_on_eou
                 icon.name: "chronometer-symbolic"

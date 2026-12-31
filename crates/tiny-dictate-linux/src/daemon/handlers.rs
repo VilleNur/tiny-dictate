@@ -1702,7 +1702,13 @@ fn remove_history_entry_and_optional_files(
         && delete_files
         && let Some(ref f) = removed.archive_file
     {
-        rm_errors = archive::remove_per_entry_file(f, archive_dir, true);
+        rm_errors = archive::remove_entry_archive_files(
+            f,
+            archive_dir,
+            removed.entry_uid.as_deref(),
+            removed.id,
+            true,
+        );
     }
     Some(rm_errors)
 }
@@ -2246,6 +2252,50 @@ mod tests {
         assert!(!md2.exists(), "transcript must be deleted when delete_files=true");
         assert!(!att2.exists(), "attachments dir must be deleted when delete_files=true");
         assert!(!ai2.exists(), "AI cleaned file must be deleted when delete_files=true");
+
+        // 3. Daily layout: "Delete files too" removes only that entry's section and errors on missing marker.
+        let daily_md = archive_dir.join("2026-12-31.md");
+        let daily_before = "# Dictations — 2026-12-31\n\n\
+            ## 09:00:00 [FI]\n<!-- tiny-dictate-entry:daily-uid-1 -->\n\nFirst daily note.\n\n\
+            ## 09:05:00 [EN]\n<!-- tiny-dictate-entry:daily-uid-2 -->\n\nSecond daily note.\n## Embedded heading\nStill second.\n\n";
+        fs::write(&daily_md, daily_before).unwrap();
+        let make_daily_entry = |id: u64, uid: &str, text: &str| HistoryEntry {
+            id,
+            entry_uid: Some(uid.to_string()),
+            timestamp_ms: 1_700_000_000_000 + id,
+            lang: "fi".to_string(),
+            confidence: None,
+            text: text.to_string(),
+            duration_secs: 3.0,
+            decode_ms: 40,
+            starred: false,
+            archive_file: Some(daily_md.to_string_lossy().into_owned()),
+            speaker_embeddings: BTreeMap::new(),
+            learnable_speakers: Vec::new(),
+            attachments_dir: None,
+            attachments: Vec::new(),
+            last_ai_attachments_fingerprint: None,
+        };
+        let mut daily_hist = VecDeque::from([
+            make_daily_entry(10, "daily-uid-2", "Second daily note.\n## Embedded heading\nStill second."),
+            make_daily_entry(11, "missing-uid", "Missing marker entry."),
+        ]);
+        let errs_daily =
+            remove_history_entry_and_optional_files(&mut daily_hist, 10, &archive_dir, true)
+                .expect("entry 10 found");
+        assert!(errs_daily.is_empty(), "unexpected daily delete errors: {errs_daily:?}");
+        let after_del = fs::read_to_string(&daily_md).unwrap();
+        assert_eq!(
+            after_del,
+            "# Dictations — 2026-12-31\n\n## 09:00:00 [FI]\n<!-- tiny-dictate-entry:daily-uid-1 -->\n\nFirst daily note.\n\n"
+        );
+
+        let errs_missing =
+            remove_history_entry_and_optional_files(&mut daily_hist, 11, &archive_dir, true)
+                .expect("entry 11 found");
+        assert_eq!(errs_missing.len(), 1);
+        assert!(errs_missing[0].contains("still in the daily file"));
+        assert_eq!(fs::read_to_string(&daily_md).unwrap(), after_del);
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

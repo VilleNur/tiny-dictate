@@ -695,6 +695,143 @@ pub fn recover_orphan_meetings(
     imported
 }
 
+fn split_line_spans(raw: &str) -> Vec<(usize, usize, &str)> {
+    let mut spans = Vec::new();
+    let mut start = 0usize;
+    for segment in raw.split_inclusive('\n') {
+        let end = start + segment.len();
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        let trimmed = line.strip_suffix('\r').unwrap_or(line);
+        spans.push((start, end, trimmed));
+        start = end;
+    }
+    spans
+}
+
+fn is_daily_entry_heading(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("## ") else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    b.len() >= 8
+        && b[0].is_ascii_digit()
+        && b[1].is_ascii_digit()
+        && b[2] == b':'
+        && b[3].is_ascii_digit()
+        && b[4].is_ascii_digit()
+        && b[5] == b':'
+        && b[6].is_ascii_digit()
+        && b[7].is_ascii_digit()
+        && (b.len() == 8 || b[8].is_ascii_whitespace())
+}
+
+fn is_entry_marker(line: &str) -> bool {
+    line.strip_prefix("<!-- tiny-dictate-entry:")
+        .and_then(|rest| rest.strip_suffix(" -->"))
+        .is_some_and(|id| !id.trim().is_empty())
+}
+
+/// Removes a single dictation entry's section from a Daily layout archive file (`YYYY-MM-DD.md`)
+/// atomically, from its `## HH:MM:SS` heading (located via `<!-- tiny-dictate-entry:UID -->`) up
+/// to the next entry's heading that is followed by such a marker, or EOF. Leaves every other entry
+/// byte-identical. If the marker cannot be uniquely located, leaves the file untouched and returns
+/// an error explaining that the text is still in the daily file.
+pub fn remove_daily_entry_section(
+    path: &Path,
+    entry_uid: Option<&str>,
+    entry_id: u64,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(path).map_err(|e| {
+        format!(
+            "failed to read daily file {} ({e}); the text is still in the daily file",
+            path.display()
+        )
+    })?;
+
+    let target_marker = match entry_uid.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(uid) => format!("<!-- tiny-dictate-entry:{uid} -->"),
+        None => format!("<!-- tiny-dictate-entry:{entry_id} -->"),
+    };
+
+    let lines = split_line_spans(&raw);
+    let matches: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, (_, _, text))| (*text == target_marker).then_some(idx))
+        .collect();
+
+    if matches.is_empty() {
+        return Err(format!(
+            "entry marker not found in {}; the text is still in the daily file",
+            path.display()
+        ));
+    }
+    if matches.len() > 1 {
+        return Err(format!(
+            "ambiguous duplicate entry marker in {}; the text is still in the daily file",
+            path.display()
+        ));
+    }
+
+    let marker_idx = matches[0];
+    if marker_idx == 0 || !is_daily_entry_heading(lines[marker_idx - 1].2) {
+        return Err(format!(
+            "could not find the ## HH:MM:SS entry heading in {}; the text is still in the daily file",
+            path.display()
+        ));
+    }
+
+    let section_start = lines[marker_idx - 1].0;
+    let section_end = ((marker_idx + 1)..lines.len())
+        .find(|&i| {
+            is_daily_entry_heading(lines[i].2)
+                && i + 1 < lines.len()
+                && is_entry_marker(lines[i + 1].2)
+        })
+        .map(|i| lines[i].0)
+        .unwrap_or(raw.len());
+
+    let updated = format!("{}{}", &raw[..section_start], &raw[section_end..]);
+    atomic_write_file(path, &updated)
+}
+
+/// Removes archived files for a deleted history entry:
+/// - For a Daily layout file (`YYYY-MM-DD.md`, no `_` in stem): removes only that entry's section
+///   atomically via `remove_daily_entry_section`, leaving all other entries untouched.
+/// - For a per-entry or meeting file (`*_...md`): delegates to `remove_per_entry_file`.
+pub fn remove_entry_archive_files(
+    archive_file: &str,
+    archive_dir: &Path,
+    entry_uid: Option<&str>,
+    entry_id: u64,
+    include_cleaned: bool,
+) -> Vec<String> {
+    let p = Path::new(archive_file);
+    if !p.starts_with(archive_dir) {
+        if p.exists() {
+            return vec![format!(
+                "refusing to modify archive file outside {}: {}",
+                archive_dir.display(),
+                p.display()
+            )];
+        }
+        return Vec::new();
+    }
+    let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    if !stem.contains('_') {
+        if !p.exists() {
+            return Vec::new();
+        }
+        return match remove_daily_entry_section(p, entry_uid, entry_id) {
+            Ok(()) => Vec::new(),
+            Err(e) => vec![e],
+        };
+    }
+    remove_per_entry_file(archive_file, archive_dir, include_cleaned)
+}
+
 /// Removes a per-entry or meeting archive file when a user deletes that history entry.
 /// When `include_cleaned` is true, also removes sibling `<stem>_cleaned*.md` and `<stem>_compare*.md` files.
 /// Returns a list of error strings for any files that could not be removed.
@@ -1054,6 +1191,95 @@ mod tests {
         let errs = remove_per_entry_file(saved.to_str().unwrap(), &cfg.archive_dir(), true);
         assert!(errs.is_empty(), "unexpected remove errors: {errs:?}");
         assert!(!saved.exists() && !att_dir.exists() && !cleaned.exists());
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn daily_entry_delete_removes_first_middle_last_handles_hashes_and_missing_marker() {
+        let tmp_root = std::env::temp_dir().join(format!(
+            "tiny-dictate-daily-delete-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let archive_dir = tmp_root.join("archive");
+        fs::create_dir_all(&archive_dir).unwrap();
+
+        let header = "# Dictations — 2026-12-31\n\n";
+        let sec1 = "## 09:00:00 [FI] · 95%\n<!-- tiny-dictate-entry:uid-first -->\n\nFirst dictation.\n\n";
+        let sec2 = "## 10:15:30 [EN] · 98%\n<!-- tiny-dictate-entry:uid-middle -->\n\nMiddle line 1.\n## Heading inside dictated text\n## 11:22:33 Looks like a time heading without marker\nMiddle line 2.\n\n";
+        let sec3 = "## 12:30:45 [FI]\n<!-- tiny-dictate-entry:uid-last -->\n\nLast dictation.\n\n";
+        let full = format!("{header}{sec1}{sec2}{sec3}");
+
+        // 1. Delete FIRST entry -> 2nd and 3rd unchanged byte-for-byte.
+        let p_first = archive_dir.join("2026-12-31.md");
+        fs::write(&p_first, &full).unwrap();
+        let errs = remove_entry_archive_files(
+            p_first.to_str().unwrap(),
+            &archive_dir,
+            Some("uid-first"),
+            1,
+            true,
+        );
+        assert!(errs.is_empty(), "unexpected errors removing first: {errs:?}");
+        assert_eq!(
+            fs::read_to_string(&p_first).unwrap(),
+            format!("{header}{sec2}{sec3}")
+        );
+
+        // 2. Delete MIDDLE entry (containing "##" lines and fake "## HH:MM:SS" line) -> 1st and 3rd unchanged.
+        let p_mid = archive_dir.join("2026-12-30.md");
+        fs::write(&p_mid, &full).unwrap();
+        let errs = remove_entry_archive_files(
+            p_mid.to_str().unwrap(),
+            &archive_dir,
+            Some("uid-middle"),
+            2,
+            true,
+        );
+        assert!(errs.is_empty(), "unexpected errors removing middle: {errs:?}");
+        assert_eq!(
+            fs::read_to_string(&p_mid).unwrap(),
+            format!("{header}{sec1}{sec3}")
+        );
+
+        // 3. Delete LAST entry -> 1st and 2nd unchanged.
+        let p_last = archive_dir.join("2026-12-29.md");
+        fs::write(&p_last, &full).unwrap();
+        let errs = remove_entry_archive_files(
+            p_last.to_str().unwrap(),
+            &archive_dir,
+            Some("uid-last"),
+            3,
+            true,
+        );
+        assert!(errs.is_empty(), "unexpected errors removing last: {errs:?}");
+        assert_eq!(
+            fs::read_to_string(&p_last).unwrap(),
+            format!("{header}{sec1}{sec2}")
+        );
+
+        // 4. Missing marker -> file unchanged byte-for-byte, clear error saying text is still in daily file.
+        let p_missing = archive_dir.join("2026-12-28.md");
+        fs::write(&p_missing, &full).unwrap();
+        let errs = remove_entry_archive_files(
+            p_missing.to_str().unwrap(),
+            &archive_dir,
+            Some("uid-does-not-exist"),
+            99,
+            true,
+        );
+        assert_eq!(errs.len(), 1);
+        assert!(
+            errs[0].contains("still in the daily file"),
+            "error should explain text is still in the daily file, got: {}",
+            errs[0]
+        );
+        assert_eq!(
+            fs::read_to_string(&p_missing).unwrap(),
+            full,
+            "daily file must be completely unchanged when marker is missing"
+        );
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

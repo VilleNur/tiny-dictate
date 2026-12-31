@@ -671,6 +671,10 @@ test("14. Recent Dictations formats today vs earlier date, recording length, and
     assert.ok(!configGeneral.includes("handsFreeDefault"), "handsFreeDefault must be removed from configGeneral.qml")
     assert.ok(!mainQml.includes("handsFree"), "separate handsFree property must be removed from main.qml")
     assert.ok(fullQml.includes("Remove from list") && fullQml.includes("Delete files too"))
+    assert.ok(
+        fullQml.includes("enabled: !full.isOffline && !full.isListening && !full.isFinalizing && !applet.settings.meeting_mode"),
+        "hands-free stopwatch button must be disabled while recording or finalizing"
+    )
     assert.ok(fullQml.includes("confirmClearHistory") && fullQml.includes("cannot be recovered"))
     assert.ok(fullQml.includes("SummaryNav.formatHistoryTimestamp") && fullQml.includes("SummaryNav.formatRecordingDuration"))
     assert.ok(!fullQml.includes("Stop & Emit"))
