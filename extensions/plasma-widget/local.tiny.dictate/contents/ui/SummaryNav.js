@@ -21,6 +21,46 @@ function formatMmSs(secs) {
     return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
 }
 
+function pad2(n) {
+    return (n < 10 ? "0" : "") + n
+}
+
+// Formats a history entry timestamp: "HH:mm:ss" for today, "yyyy-MM-dd HH:mm" for earlier days.
+function formatHistoryTimestamp(timestampMs, nowMs) {
+    const ts = Number(timestampMs) || 0
+    const d = new Date(ts)
+    const now = new Date(nowMs !== undefined ? Number(nowMs) : Date.now())
+    const sameDay =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate()
+    const hh = pad2(d.getHours())
+    const mm = pad2(d.getMinutes())
+    if (sameDay) {
+        return hh + ":" + mm + ":" + pad2(d.getSeconds())
+    }
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + hh + ":" + mm
+}
+
+// Formats recording length in human-readable units (e.g. "4.2s", "18s", "2m 05s", "1h 04m").
+function formatRecordingDuration(durationSecs) {
+    const secs = Math.max(0, Number(durationSecs) || 0)
+    if (secs < 10) {
+        return secs.toFixed(1) + "s"
+    }
+    const total = Math.round(secs)
+    if (total < 60) {
+        return total + "s"
+    }
+    const h = Math.floor(total / 3600)
+    const m = Math.floor((total % 3600) / 60)
+    const s = total % 60
+    if (h > 0) {
+        return h + "h " + pad2(m) + "m"
+    }
+    return m + "m " + pad2(s) + "s"
+}
+
 function splitLinesWithOffsets(text) {
     const src = typeof text === "string" ? text : ""
     const lines = []

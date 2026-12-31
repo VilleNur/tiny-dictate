@@ -923,12 +923,12 @@ fn event_loop(
                 Command::SetVocabulary { phrases } => {
                     let _ = reply.send(handle_set_vocabulary(&mut ctx, store, phrases));
                 }
-                Command::DeleteHistory { id, delete_cleaned } => {
+                Command::DeleteHistory { id, delete_files } => {
                     let _ = reply.send(handle_delete_history(
                         &mut ctx,
                         store,
                         id,
-                        delete_cleaned,
+                        delete_files,
                         DictationState::Idle,
                     ));
                 }

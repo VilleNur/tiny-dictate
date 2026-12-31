@@ -73,7 +73,7 @@ PlasmaComponents.ScrollView {
 
                 PlasmaComponents.Switch {
                     Layout.fillWidth: true
-                    text: i18n("Meeting Mode (no 2m cap, save to Archive only)")
+                    text: i18n("Meeting Mode (no time limit, saved without pasting)")
                     checked: !!applet.settings.meeting_mode
                     onToggled: applet.updateSettings({ meeting_mode: checked })
                 }
@@ -120,7 +120,7 @@ PlasmaComponents.ScrollView {
 
                 PlasmaComponents.Switch {
                     Layout.fillWidth: true
-                    text: i18n("Voice Speaker Diarization (Speaker 1, 2…)")
+                    text: i18n("Identify speakers")
                     checked: !!applet.settings.diarization_enabled
                     onToggled: applet.updateSettings({ diarization_enabled: checked })
                 }
@@ -242,10 +242,20 @@ PlasmaComponents.ScrollView {
                                 PlasmaComponents.Label {
                                     textFormat: Text.PlainText
                                     text: modelData.name
-                                        + (modelData.prototypes_count > 1
-                                            ? " (" + modelData.prototypes_count + "p/" + modelData.samples_count + "×)"
-                                            : (modelData.samples_count > 1 ? " (" + modelData.samples_count + "×)" : ""))
                                     font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        PlasmaComponents.ToolTip.text: {
+                                            const p = modelData.prototypes_count || 1
+                                            const s = modelData.samples_count || 1
+                                            return SummaryNav.escapeRichText(
+                                                i18n("%1: %2 voice variant(s) learned from %3 sample(s)", modelData.name, p, s)
+                                            )
+                                        }
+                                        PlasmaComponents.ToolTip.visible: containsMouse
+                                    }
                                 }
 
                                 PlasmaComponents.ToolButton {
@@ -728,7 +738,7 @@ PlasmaComponents.ScrollView {
 
                 PlasmaComponents.Switch {
                     Layout.fillWidth: true
-                    text: i18n("Floating HUD overlay while listening")
+                    text: i18n("Show a small overlay while listening")
                     checked: !!applet.cfg.showHud
                     onToggled: applet.cfg.showHud = checked
                 }
@@ -764,7 +774,7 @@ PlasmaComponents.ScrollView {
 
                 PlasmaComponents.Switch {
                     Layout.fillWidth: true
-                    text: i18n("Hold-to-Talk via KDE GlobalShortcuts Portal")
+                    text: i18n("Hold a key to talk")
                     checked: !!applet.settings.portal_shortcuts_enabled
                     onToggled: applet.updateSettings({ portal_shortcuts_enabled: checked })
                 }
@@ -792,10 +802,7 @@ PlasmaComponents.ScrollView {
                     Layout.fillWidth: true
                     text: i18n("Hands-free auto-stop on end-of-turn")
                     checked: !!applet.settings.auto_stop_on_eou
-                    onToggled: {
-                        applet.handsFree = checked
-                        applet.updateSettings({ auto_stop_on_eou: checked })
-                    }
+                    onToggled: applet.updateSettings({ auto_stop_on_eou: checked })
                 }
 
                 PlasmaComponents.Switch {

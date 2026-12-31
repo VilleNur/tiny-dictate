@@ -1,6 +1,6 @@
 [package]
 name = "tiny-dictate-core"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Platform-neutral speech recognition, dual-language routing, speaker diarization, archive, and AI cleanup core for tiny-dictate (Linux & Android)"
 license = "Apache-2.0"

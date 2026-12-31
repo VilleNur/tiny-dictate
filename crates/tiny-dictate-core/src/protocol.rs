@@ -127,8 +127,11 @@ pub enum Command {
     },
     DeleteHistory {
         id: u64,
-        #[serde(default)]
-        delete_cleaned: bool,
+        /// When true, also delete the entry's archived `.md` file, its `_attachments/` folder,
+        /// and any sibling `_cleaned*.md` / `_compare*.md` files. When false, only remove the
+        /// entry from the Recent Dictations list and keep all files on disk.
+        #[serde(default, alias = "delete_cleaned")]
+        delete_files: bool,
     },
     ToggleStar { id: u64 },
     ClearHistory,
@@ -490,5 +493,21 @@ mod tests {
             DaemonEvent::AiCleanupFinished { is_comparison, .. } => assert!(is_comparison),
             other => panic!("unexpected event: {other:?}"),
         }
+    }
+
+    #[test]
+    fn delete_history_command_supports_delete_files_and_legacy_alias() {
+        let keep: Command =
+            serde_json::from_str(r#"{"cmd":"delete_history","id":1}"#).unwrap();
+        assert!(matches!(keep, Command::DeleteHistory { id: 1, delete_files: false }));
+
+        let del: Command =
+            serde_json::from_str(r#"{"cmd":"delete_history","id":2,"delete_files":true}"#).unwrap();
+        assert!(matches!(del, Command::DeleteHistory { id: 2, delete_files: true }));
+
+        let legacy: Command =
+            serde_json::from_str(r#"{"cmd":"delete_history","id":3,"delete_cleaned":true}"#)
+                .unwrap();
+        assert!(matches!(legacy, Command::DeleteHistory { id: 3, delete_files: true }));
     }
 }

@@ -603,12 +603,12 @@ private fun LiveMeetingTab(
                 )
             }
 
-            // Visible live Speaker Diarization status chip (ON / OFF / Model missing)
+            // Visible live speaker identification status chip (ON / OFF / Model missing)
             val diarLabel = when {
-                snap.diarizationEnabled && snap.speakerModelLoaded -> "Speakers (Diarization): ON"
-                !snap.speakerModelDownloaded -> "Speakers (Diarization): Model missing"
-                snap.diarizationEnabled -> "Speakers (Diarization): ON (loading)"
-                else -> "Speakers (Diarization): OFF"
+                snap.diarizationEnabled && snap.speakerModelLoaded -> "Identify speakers: ON"
+                !snap.speakerModelDownloaded -> "Identify speakers: Model missing"
+                snap.diarizationEnabled -> "Identify speakers: ON (loading)"
+                else -> "Identify speakers: OFF"
             }
             FilterChip(
                 selected = snap.diarizationEnabled && snap.speakerModelLoaded,
@@ -1370,7 +1370,7 @@ private fun SettingsTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Identify Speakers (Diarization)")
+                            Text("Identify speakers")
                             Text(
                                 text = when {
                                     snap.diarizationEnabled && snap.speakerModelLoaded ->
@@ -1458,12 +1458,7 @@ private fun SettingsTab(
                                     selected = true,
                                     onClick = { voiceToDelete = v.name },
                                     label = {
-                                        val suffix = when {
-                                            v.prototypesCount > 1 -> " (${v.prototypesCount}p/${v.samplesCount}×)"
-                                            v.samplesCount > 1 -> " (${v.samplesCount}×)"
-                                            else -> ""
-                                        }
-                                        Text("${v.name}$suffix")
+                                        Text(v.name)
                                     },
                                     trailingIcon = {
                                         Icon(Icons.Default.Close, contentDescription = "Delete", modifier = Modifier.size(16.dp))

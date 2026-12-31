@@ -1,6 +1,6 @@
 [package]
 name = "tiny-dictate-android"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Android C-ABI / JNI shared library for tiny-dictate Live Meeting companion"
 license = "Apache-2.0"

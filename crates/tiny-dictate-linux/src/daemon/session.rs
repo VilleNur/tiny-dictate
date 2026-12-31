@@ -624,12 +624,12 @@ pub(super) fn run_listening_session(
                         let resp = handle_set_output(ctx, store, &mode, DictationState::Listening);
                         let _ = reply.send(resp);
                     }
-                    Command::DeleteHistory { id, delete_cleaned } => {
+                    Command::DeleteHistory { id, delete_files } => {
                         let resp = handle_delete_history(
                             ctx,
                             store,
                             id,
-                            delete_cleaned,
+                            delete_files,
                             DictationState::Listening,
                         );
                         let _ = reply.send(resp);
@@ -1139,7 +1139,7 @@ pub(super) fn handle_enroll_voice(
         let model_path = ctx.cfg.models_dir().join(SPEAKER_MODEL_FILE);
         if !model_path.exists() {
             return Response::Error {
-                error: "enable Voice Speaker Diarization first to download WeSpeaker model"
+                error: "enable Identify speakers first to download WeSpeaker model"
                     .to_string(),
             };
         }

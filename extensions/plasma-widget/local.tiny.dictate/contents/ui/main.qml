@@ -22,7 +22,6 @@ PlasmoidItem {
     property bool lidEnabled: true
     property string outputMode: ""
     property string outputPreset: "paste"
-    property bool handsFree: cfg.handsFreeDefault
 
     // Synced daemon settings object.
     property var settings: ({
@@ -166,7 +165,7 @@ PlasmoidItem {
     function startDaemon() {
         const bin = (cfg.binaryPath || "").trim()
         if (!bin) {
-            lastError = "Set binaryPath in widget settings."
+            lastError = i18n("Set the path to tiny-dictate in the widget's settings.")
             return
         }
         lastError = ""
@@ -190,9 +189,7 @@ PlasmoidItem {
         if (dictationState === "listening") {
             sendCommand({ cmd: "stop" })
         } else {
-            const payload = { cmd: "toggle" }
-            if (handsFree) payload.auto_stop = true
-            sendCommand(payload)
+            sendCommand({ cmd: "toggle" })
         }
     }
 
@@ -390,8 +387,8 @@ PlasmoidItem {
         sendCommand({ cmd: "set_vocabulary", phrases: phrases })
     }
 
-    function deleteHistory(id, deleteCleaned) {
-        sendCommand({ cmd: "delete_history", id: id, delete_cleaned: !!deleteCleaned })
+    function deleteHistory(id, deleteFiles) {
+        sendCommand({ cmd: "delete_history", id: id, delete_files: !!deleteFiles })
     }
 
     function toggleStar(id) {
@@ -457,7 +454,6 @@ PlasmoidItem {
         if (st.output_preset) outputPreset = st.output_preset
         if (st.settings) {
             settings = st.settings
-            handsFree = !!st.settings.auto_stop_on_eou || cfg.handsFreeDefault
         }
         if (Array.isArray(st.catalog)) catalog = st.catalog
         if (Array.isArray(st.history)) replaceHistory(st.history)

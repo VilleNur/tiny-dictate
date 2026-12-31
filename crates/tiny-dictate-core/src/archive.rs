@@ -62,10 +62,10 @@ pub struct LiveMeetingWriter {
 }
 
 impl LiveMeetingWriter {
+    /// Opens an incremental crash-resilient meeting file in `cfg.archive_dir()`.
+    /// Always saves meetings to a file even when `cfg.archive.enabled` (regular dictation
+    /// autosave) is turned off so Meeting Mode recordings are never silently lost.
     pub fn open(cfg: &Config) -> Result<Option<Self>, String> {
-        if !cfg.archive.enabled {
-            return Ok(None);
-        }
         let dir = cfg.archive_dir();
         fs::create_dir_all(&dir)
             .map_err(|e| format!("failed to create archive dir {}: {e}", dir.display()))?;
@@ -1014,6 +1014,46 @@ mod tests {
             !history.iter().any(|h| h.text.contains("Old finished")),
             "finished/cleared meetings must never be resurrected"
         );
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn live_meeting_writer_still_saves_file_when_autosave_is_off() {
+        let tmp_root = std::env::temp_dir().join(format!(
+            "tiny-dictate-meeting-autosave-off-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let mut cfg = Config::default();
+        cfg.archive.enabled = false;
+        cfg.archive.dir = Some(tmp_root.join("archive"));
+
+        let mut writer = LiveMeetingWriter::open(&cfg)
+            .expect("open should succeed")
+            .expect("Meeting Mode must still create a file when archive.enabled is false");
+        writer.append_turn("Speaker 1", "Saved even with Autosave off.").unwrap();
+        let saved = writer.finalize_with_text("**Speaker 1:** Saved even with Autosave off.").unwrap().unwrap();
+        assert!(saved.exists());
+        let body = fs::read_to_string(&saved).unwrap();
+        assert!(body.contains("Saved even with Autosave off."));
+
+        // Also verify remove_per_entry_file removes transcript, attachments dir, and sibling AI files.
+        let att_dir = crate::attachments::attachments_dir_for_meeting(&saved);
+        fs::create_dir_all(&att_dir).unwrap();
+        fs::write(att_dir.join("attachment-001.png"), b"png").unwrap();
+        let cleaned = save_cleaned_markdown_labeled(
+            Some(saved.to_str().unwrap()),
+            &cfg.archive_dir(),
+            1,
+            "gemma",
+            "Cleaned",
+        )
+        .unwrap();
+        assert!(att_dir.exists() && cleaned.exists());
+        let errs = remove_per_entry_file(saved.to_str().unwrap(), &cfg.archive_dir(), true);
+        assert!(errs.is_empty(), "unexpected remove errors: {errs:?}");
+        assert!(!saved.exists() && !att_dir.exists() && !cleaned.exists());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

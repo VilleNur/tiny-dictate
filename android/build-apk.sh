@@ -122,24 +122,31 @@ ASSETS_DIR="$ANDROID_DIR/app/src/main/assets"
 mkdir -p "$ASSETS_DIR"
 LICENCES_TMP="$ASSETS_DIR/licences.txt.tmp.$$"
 TREE_TMP="$ASSETS_DIR/licences.tree.tmp.$$"
-rm -f "$LICENCES_TMP" "$TREE_TMP"
+META_TMP="$ASSETS_DIR/licences.meta.tmp.$$"
+rm -f "$LICENCES_TMP" "$TREE_TMP" "$META_TMP"
 if ! cargo tree --locked --offline \
     --manifest-path "$ROOT_DIR/crates/tiny-dictate-android/Cargo.toml" \
     --target aarch64-linux-android \
     -e normal \
     --prefix none \
     --format "{p}" > "$TREE_TMP"; then
-    rm -f "$LICENCES_TMP" "$TREE_TMP"
+    rm -f "$LICENCES_TMP" "$TREE_TMP" "$META_TMP"
     echo "ERROR: Failed to resolve Android crate dependency tree." >&2
     exit 1
 fi
-if ! cargo metadata --locked --offline --format-version 1 --filter-platform aarch64-linux-android --manifest-path "$ROOT_DIR/Cargo.toml" \
-    | python3 "$ANDROID_DIR/licences.py" "$ROOT_DIR/THIRD_PARTY.md" "$TREE_TMP" > "$LICENCES_TMP"; then
-    rm -f "$LICENCES_TMP" "$TREE_TMP"
+if ! cargo metadata --locked --offline --format-version 1 --filter-platform aarch64-linux-android --manifest-path "$ROOT_DIR/Cargo.toml" > "$META_TMP" 2>/dev/null; then
+    if ! cargo metadata --locked --format-version 1 --filter-platform aarch64-linux-android --manifest-path "$ROOT_DIR/Cargo.toml" > "$META_TMP"; then
+        rm -f "$LICENCES_TMP" "$TREE_TMP" "$META_TMP"
+        echo "ERROR: Failed to read Cargo metadata for licences asset." >&2
+        exit 1
+    fi
+fi
+if ! python3 "$ANDROID_DIR/licences.py" "$ROOT_DIR/THIRD_PARTY.md" "$TREE_TMP" < "$META_TMP" > "$LICENCES_TMP"; then
+    rm -f "$LICENCES_TMP" "$TREE_TMP" "$META_TMP"
     echo "ERROR: Failed to generate third-party licences asset." >&2
     exit 1
 fi
-rm -f "$TREE_TMP"
+rm -f "$TREE_TMP" "$META_TMP"
 if [[ ! -s "$LICENCES_TMP" ]]; then
     rm -f "$LICENCES_TMP"
     echo "ERROR: Generated third-party licences asset is empty." >&2

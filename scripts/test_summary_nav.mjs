@@ -14,7 +14,7 @@ const summaryNavPath = path.resolve(
 const rawSource = fs.readFileSync(summaryNavPath, "utf8")
 assert.ok(rawSource.startsWith(".pragma library"), "SummaryNav.js must declare .pragma library for QML")
 const runnableSource = rawSource.replace(/^\.pragma library\r?\n/, "") +
-    "\nreturn { formatMmSs, findOpenQuestions, resolveCitedAttachments, buildSafeAttachmentFileUrl, escapeRichText, escapeButtonText };\n"
+    "\nreturn { formatMmSs, formatHistoryTimestamp, formatRecordingDuration, findOpenQuestions, resolveCitedAttachments, buildSafeAttachmentFileUrl, escapeRichText, escapeButtonText };\n"
 const SummaryNav = new Function(runnableSource)()
 
 const ATT_DIR = "/home/user/.local/share/tiny-dictate/archive/2026-12-30_10-00-00_meeting_attachments"
@@ -640,6 +640,46 @@ test("13. Shared timestamps resolve uniquely while duplicate citations deduplica
     ]
     const docDupId = "# Meeting Summary\n\n## Open Questions\n- Attachment 1 [01:15]\n- Attachment 2 [02:40]\n\n---\n\n## Cleaned Transcript"
     assert.deepEqual(SummaryNav.resolveCitedAttachments(docDupId, dupIdAtts, ATT_DIR), [])
+})
+
+// 15. Recent Dictations timestamp/duration formatting & 0.2.1 UI invariants
+test("14. Recent Dictations formats today vs earlier date, recording length, and 0.2.1 UI invariants", () => {
+    const now = new Date(2026, 11, 31, 15, 30, 0).getTime()
+    const todayTs = new Date(2026, 11, 31, 9, 5, 7).getTime()
+    const yesterdayTs = new Date(2026, 11, 30, 14, 22, 45).getTime()
+
+    assert.equal(SummaryNav.formatHistoryTimestamp(todayTs, now), "09:05:07")
+    assert.equal(SummaryNav.formatHistoryTimestamp(yesterdayTs, now), "2026-12-30 14:22")
+
+    assert.equal(SummaryNav.formatRecordingDuration(0), "0.0s")
+    assert.equal(SummaryNav.formatRecordingDuration(4.24), "4.2s")
+    assert.equal(SummaryNav.formatRecordingDuration(18.4), "18s")
+    assert.equal(SummaryNav.formatRecordingDuration(125), "2m 05s")
+    assert.equal(SummaryNav.formatRecordingDuration(3840), "1h 04m")
+
+    const uiDir = path.dirname(summaryNavPath)
+    const mainXml = fs.readFileSync(path.join(uiDir, "../config/main.xml"), "utf8")
+    const configGeneral = fs.readFileSync(path.join(uiDir, "configGeneral.qml"), "utf8")
+    const mainQml = fs.readFileSync(path.join(uiDir, "main.qml"), "utf8")
+    const fullQml = fs.readFileSync(path.join(uiDir, "FullRepresentation.qml"), "utf8")
+    const settingsQml = fs.readFileSync(path.join(uiDir, "SettingsView.qml"), "utf8")
+    const meta = JSON.parse(fs.readFileSync(path.join(uiDir, "../../metadata.json"), "utf8"))
+
+    assert.equal(meta.KPlugin.Version, "0.2.1")
+    assert.equal(meta.KPlugin.Authors[0].Name, "VilleNur")
+    assert.ok(!mainXml.includes("handsFreeDefault"), "handsFreeDefault must be removed from main.xml")
+    assert.ok(!configGeneral.includes("handsFreeDefault"), "handsFreeDefault must be removed from configGeneral.qml")
+    assert.ok(!mainQml.includes("handsFree"), "separate handsFree property must be removed from main.qml")
+    assert.ok(fullQml.includes("Remove from list") && fullQml.includes("Delete files too"))
+    assert.ok(fullQml.includes("confirmClearHistory") && fullQml.includes("cannot be recovered"))
+    assert.ok(fullQml.includes("SummaryNav.formatHistoryTimestamp") && fullQml.includes("SummaryNav.formatRecordingDuration"))
+    assert.ok(!fullQml.includes("Stop & Emit"))
+    assert.ok(!fullQml.includes("Cancel without emitting"))
+    assert.ok(!settingsQml.includes("no 2m cap"))
+    assert.ok(!settingsQml.includes("Voice Speaker Diarization"))
+    assert.ok(!settingsQml.includes("Floating HUD overlay while listening"))
+    assert.ok(!settingsQml.includes("GlobalShortcuts Portal"))
+    assert.ok(!mainQml.includes("Set binaryPath in widget settings."))
 })
 
 console.log(`\nALL ${passed} SUMMARY NAVIGATION TESTS PASSED!`)

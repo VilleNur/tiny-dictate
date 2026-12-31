@@ -8,9 +8,9 @@ A practical, plain-language guide to using **Tiny Dictate** day to day on **Linu
 
 ### Starting and Stopping
 - **From the panel icon:** Click the microphone icon in your KDE panel to open the popup, then click **Start Dictating** (or enable *Left-click toggles dictation immediately* in widget settings).
-- **From your keyboard:** Bind `tiny-dictate toggle` to a KDE shortcut (e.g. `Meta+D`), or turn on **Hold-to-Talk via KDE GlobalShortcuts Portal** inside the widget's **Settings** (gear icon).
-- **Hands-free single sentence:** Toggle the stopwatch icon (**Hands-free auto-stop**) to automatically stop and paste as soon as you finish speaking.
-- **Cancel:** Click the **Cancel** button (or press your `tiny-dictate cancel` shortcut) to discard a recording without pasting or saving. In Meeting Mode, Cancel and Shutdown require a second click to confirm so you don't lose a live meeting by accident.
+- **From your keyboard:** Bind `tiny-dictate toggle` to a KDE shortcut (e.g. `Meta+D`), or turn on **Hold a key to talk** inside the widget's **Settings** (gear icon).
+- **Hands-free single sentence:** Toggle the stopwatch icon (**Hands-free auto-stop**) — or the matching switch in **Settings** — to automatically stop and paste as soon as you finish speaking.
+- **Cancel:** Click the **Discard this recording** button (or press your `tiny-dictate cancel` shortcut) to discard a recording without pasting or saving. In Meeting Mode, discarding and shutting down require a second click to confirm so you don't lose a live meeting by accident.
 
 ### Switching Languages
 - **Auto-detect** listens across your active languages (default: **Finnish + English**) and locks onto the language you start speaking.
@@ -26,8 +26,8 @@ Use the 3 buttons along the bottom of the popup:
 
 ### Reviewing Recent Dictations
 - Click any card under **Recent Dictations** to expand the full text and highlight/copy specific sentences (`Ctrl+C` or the **Selection** button).
-- **Star** important entries so **Clear** won't remove them.
-- Deleting an entry asks whether to remove **Entry only** or **+ AI files** (also removing sibling `*_cleaned*.md` / `*_compare*.md` files).
+- **Star** important entries so **Clear** won't remove them. Clicking **Clear** asks for confirmation first (and warns you if Autosave is off).
+- Deleting an entry asks whether to **Remove from list** (keeps all saved files) or **Delete files too** (removes the saved transcript, its attachments folder, and sibling `*_cleaned*.md` / `*_compare*.md` AI files).
 - Click the **Folder** icon next to *Recent Dictations* to open your Markdown archive folder (`~/.local/share/tiny-dictate/archive` by default). Desktop keeps the most recent `20` items in the widget list (`general.history_limit` in `config.toml`), while all archived `.md` files remain in your archive folder.
 
 ### Improving Recognition of Names & Jargon
@@ -39,10 +39,10 @@ Open **Settings** (gear icon) → **Boosted Vocabulary** and add project names, 
 
 When you want to record a longer conversation instead of pasting into a text box:
 
-1. Toggle **Meeting Mode** (people icon next to Start Dictating, or in **Settings**).
+1. Toggle **Meeting Mode (no time limit, saved without pasting)** (people icon next to Start Dictating, or in **Settings**).
    - Removes the 2-minute dictation cap (unlimited by default; configurable via `diarization.meeting_max_secs` in `config.toml`).
    - Skips `Ctrl+V` auto-pasting so it won't overwrite whatever window you're working in.
-   - Appends every completed turn and `★` bookmark straight to a Markdown file as you go, with periodic `fsync` and atomic rename on stop. If the app crashes or loses power, committed turns are preserved and automatically recovered into history on next start (only the last few seconds of uncommitted speech still in RAM can be lost).
+   - Always saves meetings to a Markdown file in your archive folder (even if Autosave is turned off for regular dictations), appending every completed turn and `★` bookmark straight to disk with periodic `fsync` and atomic rename on stop. If the app crashes or loses power, committed turns are preserved and automatically recovered into history on next start (only the last few seconds of uncommitted speech still in RAM can be lost).
 2. Pick your **Audio Source** in **Settings → Meeting Mode & Speakers**:
    - **Mic** — Best for in-person rooms or solo notes.
    - **Mic + System** — Best for online calls (Teams, Meet, Zoom, Discord). Your own microphone is automatically labeled **You**, while the remote audio is captured cleanly from PipeWire's desktop monitor.
@@ -59,7 +59,7 @@ When you want to record a longer conversation instead of pasting into a text box
 
 ## 3. Speaker Identification (Diarization) & Named Voiceprints
 
-By default, **Speaker Diarization** is **off** (0 MB RAM used). Turn it on in **Settings** whenever you want automatic speaker labels (`**Speaker 1:**`, `**Speaker 2:**`, or real names).
+By default, **Identify speakers** (speaker diarization) is **off** (0 MB RAM used). Turn it on in **Settings** whenever you want automatic speaker labels (`**Speaker 1:**`, `**Speaker 2:**`, or real names).
 
 ### Enrolling Named Voices (5 Seconds)
 1. In **Settings**, enter a name (e.g. `Alice`) and click **Enroll (5s)**.
@@ -96,7 +96,7 @@ The Android app focuses on offline, crash-resilient live meeting recording using
 2. On the **Live** tab, tap **Download Starter Models** over Wi-Fi (downloads your active languages + VAD + language ID, ~82 MiB total) — or on **debug** builds, copy models directly from your PC over USB/wireless ADB with `./android/build-apk.sh --push-models`.
 
 ### Recording a Meeting
-- On the **Live** tab, choose **Auto** or pin a single language (`FI`, `EN`, …), and check the **Speakers (Diarization): ON / OFF / Model missing** chip (tap while idle to toggle or download the ~25 MiB WeSpeaker model).
+- On the **Live** tab, choose **Auto** or pin a single language (`FI`, `EN`, …), and check the **Identify speakers: ON / OFF / Model missing** chip (tap while idle to toggle or download the ~25 MiB WeSpeaker model).
 - **Optional Pre-Meeting Roll Call:** Tap **Roll Call** next to *Start Live Meeting*, list participants in speaking order (choose **Permanent** or **This meeting only** per person), let each person speak for 5 seconds, and the meeting starts automatically with their names ready!
 - Tap **Start Live Meeting**. A persistent notification keeps recording alive even when you lock the screen (`ForegroundService` + periodically renewed wake lock), and committed turns flush continuously to disk.
 - Use the **Mark** bar at any time to drop timestamped `★` highlights (emoji supported).
@@ -120,4 +120,4 @@ In the Android **Settings** tab under **Speakers & Named Voiceprints**:
 - **Note about `config.toml` comments:** Changing settings from the Plasma widget or CLI rewrites `config.toml`, which strips custom inline comments.
 - **Paste doesn't trigger in a terminal:** Switch the footer preset from **Paste** (`Ctrl+V`) to **Terminal** (`Ctrl+Shift+V`) for terminals like Konsole, or keep **Paste** for Ghostty and GUI apps.
 - **Wrong microphone selected on Linux:** Tiny Dictate follows your active default microphone in KDE Plasma's Audio Volume applet (`pw-record`). Change your default input in KDE and the next recording uses it automatically.
-- **Want zero extra RAM when not using speaker labels?** Turn **Identify Speakers (Diarization)** off in Settings — WeSpeaker unloads from memory immediately.
+- **Want zero extra RAM when not using speaker labels?** Turn **Identify speakers** off in Settings — WeSpeaker unloads from memory immediately.

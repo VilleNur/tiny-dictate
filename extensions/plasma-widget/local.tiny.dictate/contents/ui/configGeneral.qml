@@ -9,7 +9,6 @@ KCM.SimpleKCM {
     property alias cfg_clickToggles: clickTogglesBox.checked
     property alias cfg_showLangBadge: showLangBadgeBox.checked
     property alias cfg_showHud: showHudBox.checked
-    property alias cfg_handsFreeDefault: handsFreeDefaultBox.checked
 
     Kirigami.FormLayout {
         QQC2.TextField {
@@ -37,12 +36,7 @@ KCM.SimpleKCM {
 
         QQC2.CheckBox {
             id: showHudBox
-            text: i18n("Show floating HUD overlay pill while listening")
-        }
-
-        QQC2.CheckBox {
-            id: handsFreeDefaultBox
-            text: i18n("Enable hands-free end-of-turn auto-stop by default")
+            text: i18n("Show a small overlay while listening")
         }
     }
 }

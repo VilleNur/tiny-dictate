@@ -1690,20 +1690,33 @@ pub(super) fn handle_set_vocabulary(
     }
 }
 
+fn remove_history_entry_and_optional_files(
+    history: &mut VecDeque<HistoryEntry>,
+    id: u64,
+    archive_dir: &Path,
+    delete_files: bool,
+) -> Option<Vec<String>> {
+    let pos = history.iter().position(|e| e.id == id)?;
+    let mut rm_errors = Vec::new();
+    if let Some(removed) = history.remove(pos)
+        && delete_files
+        && let Some(ref f) = removed.archive_file
+    {
+        rm_errors = archive::remove_per_entry_file(f, archive_dir, true);
+    }
+    Some(rm_errors)
+}
+
 pub(super) fn handle_delete_history(
     ctx: &mut DaemonCtx<'_>,
     store: &ModelStore,
     id: u64,
-    delete_cleaned: bool,
+    delete_files: bool,
     state: DictationState,
 ) -> Response {
-    if let Some(pos) = ctx.history.iter().position(|e| e.id == id) {
-        let mut rm_errors = Vec::new();
-        if let Some(removed) = ctx.history.remove(pos)
-            && let Some(ref f) = removed.archive_file
-        {
-            rm_errors = archive::remove_per_entry_file(f, &ctx.cfg.archive_dir(), delete_cleaned);
-        }
+    if let Some(rm_errors) =
+        remove_history_entry_and_optional_files(ctx.history, id, &ctx.cfg.archive_dir(), delete_files)
+    {
         if ctx.cfg.archive.persist_history {
             let _ = archive::save_history(&ctx.cfg.history_path(), ctx.history);
         }
@@ -1721,7 +1734,11 @@ pub(super) fn handle_delete_history(
             };
         }
         Response::Ok {
-            message: Some(format!("deleted history entry {id}")),
+            message: Some(if delete_files {
+                format!("deleted history entry {id} and its files")
+            } else {
+                format!("removed history entry {id} from list")
+            }),
             state: Some(Box::new(build_status_ctx(state, ctx, store))),
         }
     } else {
@@ -2162,5 +2179,74 @@ pub(super) fn build_status(
         startup_warning,
         live_attachments: Vec::new(),
         live_attachments_dir: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn delete_history_keeps_files_when_delete_files_false_and_deletes_all_when_true() {
+        let tmp_root = std::env::temp_dir().join(format!(
+            "tiny-dictate-del-hist-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let archive_dir = tmp_root.join("archive");
+        fs::create_dir_all(&archive_dir).unwrap();
+
+        let make_meeting = |stem: &str, id: u64| {
+            let md = archive_dir.join(format!("{stem}.md"));
+            let att_dir = archive_dir.join(format!("{stem}_attachments"));
+            let ai_md = archive_dir.join(format!("{stem}_cleaned_gemma.md"));
+            fs::write(&md, "# Meeting\n\nBody.\n").unwrap();
+            fs::create_dir_all(&att_dir).unwrap();
+            fs::write(att_dir.join("attachment-001.png"), b"png").unwrap();
+            fs::write(&ai_md, "Cleaned.\n").unwrap();
+            let entry = HistoryEntry {
+                id,
+                entry_uid: Some(archive::generate_entry_uid()),
+                timestamp_ms: 1_700_000_000_000 + id,
+                lang: "fi".to_string(),
+                confidence: None,
+                text: "Body.".to_string(),
+                duration_secs: 12.0,
+                decode_ms: 100,
+                starred: false,
+                archive_file: Some(md.to_string_lossy().into_owned()),
+                speaker_embeddings: BTreeMap::new(),
+                learnable_speakers: Vec::new(),
+                attachments_dir: Some(att_dir.to_string_lossy().into_owned()),
+                attachments: Vec::new(),
+                last_ai_attachments_fingerprint: None,
+            };
+            (entry, md, att_dir, ai_md)
+        };
+
+        let (e1, md1, att1, ai1) = make_meeting("2026-12-31_10-00-00_meeting", 1);
+        let (e2, md2, att2, ai2) = make_meeting("2026-12-31_11-00-00_meeting", 2);
+        let mut hist = VecDeque::from([e1, e2]);
+
+        // 1. "Remove from list" (delete_files = false): entry removed, ALL files kept!
+        let errs1 = remove_history_entry_and_optional_files(&mut hist, 1, &archive_dir, false)
+            .expect("entry 1 found");
+        assert!(errs1.is_empty());
+        assert_eq!(hist.len(), 1);
+        assert!(md1.exists(), "transcript must remain when delete_files=false");
+        assert!(att1.exists(), "attachments dir must remain when delete_files=false");
+        assert!(ai1.exists(), "AI cleaned file must remain when delete_files=false");
+
+        // 2. "Delete files too" (delete_files = true): entry + transcript + attachments + AI files removed!
+        let errs2 = remove_history_entry_and_optional_files(&mut hist, 2, &archive_dir, true)
+            .expect("entry 2 found");
+        assert!(errs2.is_empty());
+        assert!(hist.is_empty());
+        assert!(!md2.exists(), "transcript must be deleted when delete_files=true");
+        assert!(!att2.exists(), "attachments dir must be deleted when delete_files=true");
+        assert!(!ai2.exists(), "AI cleaned file must be deleted when delete_files=true");
+
+        let _ = fs::remove_dir_all(&tmp_root);
     }
 }

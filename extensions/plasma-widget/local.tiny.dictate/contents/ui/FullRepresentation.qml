@@ -30,6 +30,7 @@ PlasmaExtras.Representation {
     property string langFilter: ""
     property bool confirmCancelArmed: false
     property bool confirmShutdownArmed: false
+    property bool confirmClearHistory: false
     property int confirmDeleteId: -1
 
     function extractSpeakers(text) {
@@ -90,7 +91,6 @@ PlasmaExtras.Representation {
         onTriggered: {
             full.confirmCancelArmed = false
             full.confirmShutdownArmed = false
-            full.confirmDeleteId = -1
         }
     }
 
@@ -308,7 +308,7 @@ PlasmaExtras.Representation {
                         ? "user-group-new-symbolic"
                         : "audio-input-microphone-symbolic"
                 text: full.isListening
-                    ? (applet.settings.meeting_mode ? i18n("Stop & Save Meeting") : i18n("Stop & Emit"))
+                    ? (applet.settings.meeting_mode ? i18n("Stop & Save Meeting") : i18n("Stop"))
                     : full.isFinalizing
                         ? i18n("Finalizing…")
                         : (applet.settings.meeting_mode ? i18n("Start Meeting") : i18n("Start Dictating"))
@@ -324,7 +324,7 @@ PlasmaExtras.Representation {
                     : PlasmaComponents.AbstractButton.IconOnly
                 PlasmaComponents.ToolTip.text: applet.settings.meeting_mode
                     ? i18n("Click twice to discard active meeting")
-                    : i18n("Cancel without emitting")
+                    : i18n("Discard this recording")
                 PlasmaComponents.ToolTip.visible: hovered
                 onClicked: {
                     if (applet.settings.meeting_mode && !full.confirmCancelArmed) {
@@ -342,7 +342,7 @@ PlasmaExtras.Representation {
                 checkable: true
                 checked: !!applet.settings.meeting_mode
                 icon.name: "user-group-properties-symbolic"
-                PlasmaComponents.ToolTip.text: i18n("Meeting Mode (long recording, speaker labels, save to Archive only)")
+                PlasmaComponents.ToolTip.text: i18n("Meeting Mode (no time limit, saved without pasting)")
                 PlasmaComponents.ToolTip.visible: hovered
                 onToggled: applet.updateSettings({ meeting_mode: checked })
             }
@@ -350,11 +350,11 @@ PlasmaExtras.Representation {
             PlasmaComponents.ToolButton {
                 enabled: !full.isOffline && !applet.settings.meeting_mode
                 checkable: true
-                checked: applet.handsFree
+                checked: !!applet.settings.auto_stop_on_eou
                 icon.name: "chronometer-symbolic"
                 PlasmaComponents.ToolTip.text: i18n("Hands-free auto-stop on end-of-turn")
                 PlasmaComponents.ToolTip.visible: hovered
-                onToggled: applet.handsFree = checked
+                onToggled: applet.updateSettings({ auto_stop_on_eou: checked })
             }
         }
 
@@ -674,9 +674,9 @@ PlasmaExtras.Representation {
             }
 
             PlasmaComponents.ToolButton {
-                visible: !full.isOffline && !!applet.settings.archive_enabled
+                visible: !full.isOffline && (!!applet.settings.archive_enabled || !!applet.settings.meeting_mode || (applet.settings.archive_dir || "").length > 0)
                 icon.name: "folder-open-symbolic"
-                PlasmaComponents.ToolTip.text: i18n("Open autosave archive folder")
+                PlasmaComponents.ToolTip.text: i18n("Open archive folder")
                 PlasmaComponents.ToolTip.visible: hovered
                 onClicked: applet.openArchiveFolder()
             }
@@ -684,9 +684,58 @@ PlasmaExtras.Representation {
             PlasmaComponents.ToolButton {
                 visible: applet.history.count > 0 && !full.isOffline
                 icon.name: "edit-clear-history-symbolic"
-                PlasmaComponents.ToolTip.text: i18n("Clear unstarred history")
+                PlasmaComponents.ToolTip.text: i18n("Clear unstarred history…")
                 PlasmaComponents.ToolTip.visible: hovered
-                onClicked: applet.clearHistory()
+                onClicked: full.confirmClearHistory = !full.confirmClearHistory
+            }
+        }
+
+        // Inline confirmation before clearing unstarred history.
+        Rectangle {
+            visible: !full.showSettings && !full.showLanguageManager && full.confirmClearHistory && applet.history.count > 0 && !full.isOffline
+            Layout.fillWidth: true
+            radius: 5
+            color: Qt.rgba(Kirigami.Theme.negativeTextColor.r, Kirigami.Theme.negativeTextColor.g, Kirigami.Theme.negativeTextColor.b, 0.10)
+            border.width: 1
+            border.color: Qt.rgba(Kirigami.Theme.negativeTextColor.r, Kirigami.Theme.negativeTextColor.g, Kirigami.Theme.negativeTextColor.b, 0.35)
+            implicitHeight: clearConfirmCol.implicitHeight + Kirigami.Units.smallSpacing * 2
+
+            ColumnLayout {
+                id: clearConfirmCol
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing
+                spacing: 4
+
+                PlasmaComponents.Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                    text: !!applet.settings.archive_enabled
+                        ? i18n("Clear all unstarred entries from Recent Dictations? Starred entries and saved files stay intact.")
+                        : i18n("Clear all unstarred entries from Recent Dictations? Autosave is off, so cleared texts cannot be recovered (starred entries stay).")
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    Item { Layout.fillWidth: true }
+
+                    PlasmaComponents.Button {
+                        text: i18n("Cancel")
+                        onClicked: full.confirmClearHistory = false
+                    }
+
+                    PlasmaComponents.Button {
+                        highlighted: true
+                        text: i18n("Clear unstarred")
+                        onClicked: {
+                            full.confirmClearHistory = false
+                            applet.clearHistory()
+                        }
+                    }
+                }
             }
         }
 
@@ -802,7 +851,7 @@ PlasmaExtras.Representation {
 
                             PlasmaComponents.Label {
                                 textFormat: Text.PlainText
-                                text: Qt.formatTime(new Date(historyItem.timestampMs), "HH:mm:ss") + " · " + historyItem.decodeMs + "ms"
+                                text: SummaryNav.formatHistoryTimestamp(historyItem.timestampMs, Date.now()) + " · " + SummaryNav.formatRecordingDuration(historyItem.durationSecs)
                                 font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                                 opacity: 0.6
                                 Layout.fillWidth: true
@@ -882,7 +931,6 @@ PlasmaExtras.Representation {
                                 PlasmaComponents.ToolTip.visible: hovered
                                 onClicked: {
                                     full.confirmDeleteId = full.confirmDeleteId === historyItem.entryId ? -1 : historyItem.entryId
-                                    if (full.confirmDeleteId >= 0) confirmGuardTimer.restart()
                                 }
                             }
 
@@ -896,41 +944,52 @@ PlasmaExtras.Representation {
                             }
                         }
 
-                        // Inline delete confirmation offering to keep or also remove sibling AI cleaned/compare files.
-                        RowLayout {
+                        // Inline delete confirmation with clear separation between keeping files vs deleting them.
+                        ColumnLayout {
                             visible: full.confirmDeleteId === historyItem.entryId
                             Layout.fillWidth: true
                             spacing: 4
 
                             PlasmaComponents.Label {
                                 textFormat: Text.PlainText
-                                text: i18n("Delete entry?")
-                                font.pixelSize: Kirigami.Theme.smallFont.pixelSize
-                                font.bold: true
                                 Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                                text: i18n("Remove from list keeps all saved files. Delete files too removes the saved transcript, its attachments folder, and AI files.")
                             }
 
-                            PlasmaComponents.Button {
-                                text: i18n("Entry only")
-                                onClicked: {
-                                    if (historyItem.isExpanded) full.expandedEntryId = -1
-                                    full.confirmDeleteId = -1
-                                    applet.deleteHistory(historyItem.entryId, false)
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 4
+
+                                PlasmaComponents.Button {
+                                    text: i18n("Remove from list")
+                                    PlasmaComponents.ToolTip.text: i18n("Remove only from Recent Dictations; keeps all files on disk")
+                                    PlasmaComponents.ToolTip.visible: hovered
+                                    onClicked: {
+                                        if (historyItem.isExpanded) full.expandedEntryId = -1
+                                        full.confirmDeleteId = -1
+                                        applet.deleteHistory(historyItem.entryId, false)
+                                    }
                                 }
-                            }
 
-                            PlasmaComponents.Button {
-                                text: i18n("+ AI files")
-                                onClicked: {
-                                    if (historyItem.isExpanded) full.expandedEntryId = -1
-                                    full.confirmDeleteId = -1
-                                    applet.deleteHistory(historyItem.entryId, true)
+                                PlasmaComponents.Button {
+                                    highlighted: true
+                                    text: i18n("Delete files too")
+                                    PlasmaComponents.ToolTip.text: i18n("Delete saved transcript, attachments folder, and sibling AI cleaned/comparison files")
+                                    PlasmaComponents.ToolTip.visible: hovered
+                                    onClicked: {
+                                        if (historyItem.isExpanded) full.expandedEntryId = -1
+                                        full.confirmDeleteId = -1
+                                        applet.deleteHistory(historyItem.entryId, true)
+                                    }
                                 }
-                            }
 
-                            PlasmaComponents.ToolButton {
-                                icon.name: "dialog-cancel-symbolic"
-                                onClicked: full.confirmDeleteId = -1
+                                PlasmaComponents.Button {
+                                    flat: true
+                                    text: i18n("Cancel")
+                                    onClicked: full.confirmDeleteId = -1
+                                }
                             }
                         }
 
