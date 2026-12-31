@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic visual meeting fixtures + offline mock / live local Qwen3-VL-8B-Vision &
-multi-model combined summary benchmark for tiny-dictate.
+multi-model combined summary benchmark for Sanelma.
 
 Usage:
   python3 scripts/bench_visual_meetings.py --mock   # Fast offline CI / regression test (no GPU)
@@ -304,12 +304,12 @@ def start_mock_router():
 
 
 def resolve_tiny_dictate_bin() -> list[str]:
-    """Return command prefix for `tiny-dictate`, preferring the newest compiled workspace binary."""
+    """Return command prefix for `sanelma`, preferring the newest compiled workspace binary."""
     existing = [
         p
         for p in (
-            REPO_ROOT / "target/release/tiny-dictate",
-            REPO_ROOT / "target/debug/tiny-dictate",
+            REPO_ROOT / "target/release/sanelma",
+            REPO_ROOT / "target/debug/sanelma",
         )
         if p.exists()
     ]

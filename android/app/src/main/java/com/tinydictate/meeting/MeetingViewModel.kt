@@ -590,7 +590,7 @@ class MeetingViewModel(application: Application) : AndroidViewModel(application)
     /**
      * Packages a meeting's Markdown transcript plus its `<stem>_attachments/` folder into a
      * portable `.zip` bundle and shares it via Android's Share sheet so the user can transfer
-     * it securely to their desktop (`tiny-dictate import-bundle <file.zip>`) for local Qwen3-VL
+     * it securely to their desktop (`sanelma import-bundle <file.zip>`) for local Qwen3-VL
      * and LLM summary generation without exposing any network server or API keys.
      */
     fun exportMeetingBundle(entry: HistoryEntry) {

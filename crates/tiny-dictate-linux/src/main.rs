@@ -22,9 +22,9 @@ const EXAMPLE_CONFIG: &str = include_str!("../../../config.example.toml");
 
 #[derive(Parser)]
 #[command(
-    name = "tiny-dictate",
+    name = "sanelma",
     version,
-    about = "Lightweight, expandable push-to-talk & meeting dictation daemon powered by TinyASR"
+    about = "Offline dictation and meeting notes daemon powered by TinyASR"
 )]
 struct Cli {
     /// Path to config.toml (defaults to ~/.config/tiny-dictate/config.toml)
@@ -243,7 +243,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     },
                 )?,
                 (Some("add") | Some("remove") | Some("rm"), None) => {
-                    return Err("specify a language code, e.g. `tiny-dictate lang add sv`".into());
+                    return Err("specify a language code, e.g. `sanelma lang add sv`".into());
                 }
                 (Some(m), _) => client::send_command(
                     &socket,
@@ -296,7 +296,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
                 "add" => {
                     let Some(p) = phrase else {
-                        return Err("specify a phrase, e.g. `tiny-dictate vocab add \"Melvor Idle\"`".into());
+                        return Err("specify a phrase, e.g. `sanelma vocab add \"Melvor Idle\"`".into());
                     };
                     phrases.push(p);
                     print_response(
@@ -339,7 +339,7 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             "enroll" => {
                 let Some(n) = name else {
-                    return Err("specify a speaker name, e.g. `tiny-dictate voice enroll Alice`".into());
+                    return Err("specify a speaker name, e.g. `sanelma voice enroll Alice`".into());
                 };
                 eprintln!("Speak naturally for 5 seconds to enroll '{n}'...");
                 print_response(
@@ -486,7 +486,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 let files = models::list_local_models(&dir)?;
                 println!("Models directory: {}", dir.display());
                 if files.is_empty() {
-                    println!("  (empty — run `tiny-dictate models download`)");
+                    println!("  (empty — run `sanelma models download`)");
                 } else {
                     for (name, bytes) in files {
                         println!("  {:<28} {:>6.1} MiB", name, bytes as f64 / (1024.0 * 1024.0));

@@ -2,7 +2,7 @@
 /target
 **/*.rs.bk
 
-# Downloaded AI models (fetched via `tiny-dictate models download` or in-app on Android)
+# Downloaded AI models (fetched via `sanelma models download` or in-app on Android)
 /models
 
 # Android build artifacts, compiled JNI libraries & local SDK paths

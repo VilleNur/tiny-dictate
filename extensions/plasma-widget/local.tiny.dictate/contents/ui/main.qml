@@ -122,7 +122,7 @@ PlasmoidItem {
                 if (tok.length > 0) {
                     ws.sendTextMessage(JSON.stringify({ cmd: "auth", token: tok }))
                 } else {
-                    root.lastError = i18n("Missing daemon auth token — restart tiny-dictate daemon.")
+                    root.lastError = i18n("Missing daemon auth token — restart sanelma daemon.")
                 }
             }
         }
@@ -165,7 +165,7 @@ PlasmoidItem {
     function startDaemon() {
         const bin = (cfg.binaryPath || "").trim()
         if (!bin) {
-            lastError = i18n("Set the path to tiny-dictate in the widget's settings.")
+            lastError = i18n("Set the path to sanelma in the widget's settings.")
             return
         }
         lastError = ""
@@ -781,10 +781,10 @@ PlasmoidItem {
         : "audio-input-microphone-symbolic"
 
     toolTipMainText: {
-        if (!connected) return i18n("Tiny Dictate — Offline")
-        if (dictationState === "listening") return i18n("Tiny Dictate — Listening…")
-        if (dictationState === "finalizing") return i18n("Tiny Dictate — Finalizing…")
-        return i18n("Tiny Dictate")
+        if (!connected) return i18n("Sanelma — Offline")
+        if (dictationState === "listening") return i18n("Sanelma — Listening…")
+        if (dictationState === "finalizing") return i18n("Sanelma — Finalizing…")
+        return i18n("Sanelma")
     }
 
     toolTipSubText: {

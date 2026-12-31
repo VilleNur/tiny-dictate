@@ -188,7 +188,7 @@ if [[ "$IS_RELEASE" -eq 1 ]]; then
     fi
 
     if [[ -f "$RELEASE_DIR/app-release.apk" ]]; then
-        SIGNED_APK="$RELEASE_DIR/tiny-dictate-${APP_VERSION}.apk"
+        SIGNED_APK="$RELEASE_DIR/sanelma-${APP_VERSION}.apk"
         cp "$RELEASE_DIR/app-release.apk" "$SIGNED_APK"
 
         APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"

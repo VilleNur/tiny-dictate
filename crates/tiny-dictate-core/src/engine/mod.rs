@@ -64,7 +64,7 @@ impl ModelStore {
         let vad_path = models_dir.join(VAD_FILE);
         if !vad_path.exists() {
             return Err(format!(
-                "missing Silero VAD model at {}. Run `tiny-dictate models download` first.",
+                "missing Silero VAD model at {}. Run `sanelma models download` first.",
                 vad_path.display()
             ));
         }
@@ -85,7 +85,7 @@ impl ModelStore {
                 let pack_path = models_dir.join(&pack_name);
                 if !pack_path.exists() {
                     return Err(format!(
-                        "missing model pack {} for language '{}'. Run `tiny-dictate models download` first.",
+                        "missing model pack {} for language '{}'. Run `sanelma models download` first.",
                         pack_path.display(),
                         lang
                     ));

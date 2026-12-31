@@ -91,7 +91,7 @@ pub fn pick_image_files_kdialog() -> Result<Vec<PathBuf>, String> {
     let out = Command::new("/usr/bin/kdialog")
         .args([
             "--title",
-            "Attach Meeting Images — Tiny Dictate",
+            "Attach Meeting Images — Sanelma",
             "--getopenfilename",
             "--multiple",
             "--separate-output",

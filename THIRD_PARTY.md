@@ -1,6 +1,6 @@
 # Third-Party Components, Models & Licenses
 
-`tiny-dictate` itself is licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)).
+**Sanelma** is licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)).
 It vendors or downloads the following third-party software and model weights, each subject to its own upstream license terms. Model weights are downloaded on demand and are not committed to this repository.
 
 ---
@@ -58,7 +58,7 @@ Direct dependencies (and their primary licenses):
 
 ## 5. Optional External Desktop Tools & Local AI Runtimes (Not Bundled)
 
-When optional features are used on Linux desktop, `tiny-dictate` invokes user-installed system tools or local services at runtime rather than bundling them:
+When optional features are used on Linux desktop, Sanelma invokes user-installed system tools or local services at runtime rather than bundling them:
 - **KDE Spectacle** & **KDialog** (optional screenshot region capture and file picker for Meeting Attachments) — GPL / LGPL (KDE).
 - **Python 3** & **Pillow** (optional desktop EXIF auto-orientation, metadata scrubbing, thumbnail generation, and safe `.zip` bundle import; pure-Rust JPEG/PNG/WebP metadata scrubbing is built in when Pillow is absent or on Android) — PSF / HPND-style MIT-CMU licenses.
 - **Optional Local LLM / Vision Models** (e.g., `llama.cpp` / OpenAI-compatible localhost endpoints running Gemma, Qwen, Poro, or Qwen3-VL weights) — installed and managed separately by the user under each model's own license terms.

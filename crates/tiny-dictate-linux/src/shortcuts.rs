@@ -292,19 +292,19 @@ fn bind_shortcuts(
         .map_err(|e| format!("failed subscribing to BindShortcuts response: {e}"))?;
 
     let mut ptt_meta: HashMap<&str, Value<'_>> = HashMap::new();
-    ptt_meta.insert("description", Value::from("Hold to Talk (Tiny Dictate)"));
+    ptt_meta.insert("description", Value::from("Hold to Talk (Sanelma)"));
     if !cfg.ptt_trigger.trim().is_empty() {
         ptt_meta.insert("preferred_trigger", Value::from(cfg.ptt_trigger.trim()));
     }
 
     let mut toggle_meta: HashMap<&str, Value<'_>> = HashMap::new();
-    toggle_meta.insert("description", Value::from("Toggle Dictation (Tiny Dictate)"));
+    toggle_meta.insert("description", Value::from("Toggle Dictation (Sanelma)"));
     if !cfg.toggle_trigger.trim().is_empty() {
         toggle_meta.insert("preferred_trigger", Value::from(cfg.toggle_trigger.trim()));
     }
 
     let mut cycle_meta: HashMap<&str, Value<'_>> = HashMap::new();
-    cycle_meta.insert("description", Value::from("Cycle Language (Tiny Dictate)"));
+    cycle_meta.insert("description", Value::from("Cycle Language (Sanelma)"));
     if !cfg.cycle_lang_trigger.trim().is_empty() {
         cycle_meta.insert(
             "preferred_trigger",
@@ -322,7 +322,7 @@ fn bind_shortcuts(
         let mut cap_meta: HashMap<&str, Value<'_>> = HashMap::new();
         cap_meta.insert(
             "description",
-            Value::from("Capture Meeting Screenshot (Tiny Dictate)"),
+            Value::from("Capture Meeting Screenshot (Sanelma)"),
         );
         let trig = cfg.capture_attachment_trigger.trim();
         // Keep the attachment-capture trigger opt-in and avoid conflicting with reserved desktop shortcuts.

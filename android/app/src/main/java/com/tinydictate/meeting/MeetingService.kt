@@ -111,7 +111,7 @@ class MeetingService : Service() {
         )
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Tiny Dictate Meeting")
+            .setContentTitle("Sanelma")
             .setContentText(subtitle)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)

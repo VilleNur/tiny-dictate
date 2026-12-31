@@ -7,12 +7,12 @@
             }
         ],
         "Category": "Utilities",
-        "Description": "Local push-to-talk dictation, multilingual auto-detect, meeting mode with speaker voiceprints, meeting attachments, and optional local AI cleanup for tiny-dictate",
+        "Description": "Local push-to-talk dictation, multilingual auto-detect, meeting mode with speaker voiceprints, meeting attachments, and optional local AI cleanup for Sanelma",
         "EnabledByDefault": true,
         "Icon": "audio-input-microphone-symbolic",
         "Id": "local.tiny.dictate",
         "License": "Apache-2.0",
-        "Name": "Tiny Dictate",
+        "Name": "Sanelma",
         "Version": "0.2.1"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

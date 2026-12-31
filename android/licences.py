@@ -151,7 +151,7 @@ def main() -> None:
     sep = "\n\n" + "-" * 40 + "\n\n"
     out = []
     out.append(
-        "Tiny Dictate is free software under the Apache License 2.0.\n"
+        "Sanelma is free software under the Apache License 2.0.\n"
         "This app bundles the following open-source libraries and uses optional on-demand neural models, "
         "with thanks to their authors."
     )
@@ -183,7 +183,7 @@ def main() -> None:
         dedup_names = list(dict.fromkeys(names))
         out.append("\n".join(dedup_names) + "\n\n" + text)
 
-    out.append("Apache License 2.0 (applies to Tiny Dictate, TinyASR, AndroidX/Compose, Kotlin, and crates naming Apache-2.0 above)\n\n" + apache)
+    out.append("Apache License 2.0 (applies to Sanelma, TinyASR, AndroidX/Compose, Kotlin, and crates naming Apache-2.0 above)\n\n" + apache)
 
     sys.stdout.write(sep.join(out) + "\n")
 

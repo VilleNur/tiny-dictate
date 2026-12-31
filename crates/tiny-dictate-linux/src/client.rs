@@ -6,7 +6,7 @@ use std::path::Path;
 pub fn send_command(socket_path: &Path, cmd: &Command) -> Result<Response, String> {
     let mut stream = UnixStream::connect(socket_path).map_err(|e| {
         format!(
-            "cannot connect to tiny-dictate daemon at {} ({e}). Is `tiny-dictate daemon` running?",
+            "cannot connect to Sanelma daemon at {} ({e}). Is `sanelma daemon` running?",
             socket_path.display()
         )
     })?;
@@ -34,7 +34,7 @@ pub fn send_command(socket_path: &Path, cmd: &Command) -> Result<Response, Strin
 pub fn subscribe(socket_path: &Path) -> Result<(), String> {
     let mut stream = UnixStream::connect(socket_path).map_err(|e| {
         format!(
-            "cannot connect to tiny-dictate daemon at {} ({e}). Is `tiny-dictate daemon` running?",
+            "cannot connect to Sanelma daemon at {} ({e}). Is `sanelma daemon` running?",
             socket_path.display()
         )
     })?;

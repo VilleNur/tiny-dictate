@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates the "Tiny Dictate" KDE Plasma 6 widget for the current user (no root needed).
+# Installs or updates the "Sanelma" KDE Plasma 6 widget for the current user (no root needed).
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -13,5 +13,5 @@ if (cd / && kpackagetool6 -t Plasma/Applet -s "$id") >/dev/null 2>&1; then
 else
     kpackagetool6 -t Plasma/Applet -i "./$id"
     echo "Installed $id."
-    echo "Right-click your panel -> Add or Manage Widgets -> Tiny Dictate."
+    echo "Right-click your panel -> Add or Manage Widgets -> Sanelma."
 fi

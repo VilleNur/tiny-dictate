@@ -1231,7 +1231,7 @@ fn prepare_socket(path: &Path) -> Result<(), String> {
     if path.exists() {
         if UnixStream::connect(path).is_ok() {
             return Err(format!(
-                "tiny-dictate daemon is already running on {}",
+                "Sanelma daemon is already running on {}",
                 path.display()
             ));
         }

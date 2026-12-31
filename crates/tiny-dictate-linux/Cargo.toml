@@ -6,7 +6,7 @@ description = "Lightweight push-to-talk & meeting dictation daemon for Linux/KDE
 license = "Apache-2.0"
 
 [[bin]]
-name = "tiny-dictate"
+name = "sanelma"
 path = "src/main.rs"
 
 [dependencies]

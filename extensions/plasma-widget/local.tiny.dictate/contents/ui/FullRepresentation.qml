@@ -127,7 +127,7 @@ PlasmaExtras.Representation {
                             ? i18n("Listening…")
                             : full.isFinalizing
                                 ? i18n("Finalizing…")
-                                : i18n("Tiny Dictate")
+                                : i18n("Sanelma")
                 font.bold: true
                 Layout.fillWidth: true
             }
@@ -175,7 +175,7 @@ PlasmaExtras.Representation {
                     : PlasmaComponents.AbstractButton.IconOnly
                 PlasmaComponents.ToolTip.text: full.isListening
                     ? i18n("Click twice to stop daemon during an active recording")
-                    : i18n("Stop tiny-dictate daemon")
+                    : i18n("Stop Sanelma daemon")
                 PlasmaComponents.ToolTip.visible: hovered
                 onClicked: {
                     if (full.isListening && !full.confirmShutdownArmed) {
@@ -213,7 +213,7 @@ PlasmaExtras.Representation {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: i18n("Cannot reach tiny-dictate on %1.", applet.cfg.wsUrl || "ws://127.0.0.1:47153")
+                    text: i18n("Cannot reach Sanelma on %1.", applet.cfg.wsUrl || "ws://127.0.0.1:47153")
                     font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                 }
 

@@ -19,8 +19,8 @@ KCM.SimpleKCM {
 
         QQC2.TextField {
             id: binaryPathField
-            Kirigami.FormData.label: i18n("tiny-dictate binary:")
-            placeholderText: "tiny-dictate (or /path/to/tiny-dictate)"
+            Kirigami.FormData.label: i18n("Sanelma binary:")
+            placeholderText: "sanelma (or /path/to/sanelma)"
         }
 
         QQC2.CheckBox {

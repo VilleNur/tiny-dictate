@@ -1,6 +1,10 @@
-# tiny-dictate
+# Sanelma
 
-Lightweight, expandable push-to-talk & meeting dictation daemon for **Linux / KDE Plasma 6 (Wayland)** and **Android**, powered by [**TinyASR**](https://github.com/dkaraush/tinyasr) (quantized INT4 Zipformer + Silero VAD + `tinylid`) and **WeSpeaker ResNet34-LM** (optional pure-Rust ONNX speaker diarization & multi-prototype named voiceprints).
+Offline dictation and meeting notes for Linux (KDE Plasma) and Android.
+
+Sanelma was called Tiny Dictate until version 0.2.0. The name comes from the Finnish word *sanella* (to dictate) and is also a Finnish woman's name.
+
+Powered by [**TinyASR**](https://github.com/dkaraush/tinyasr) (quantized INT4 Zipformer + Silero VAD + `tinylid`) and **WeSpeaker ResNet34-LM** (optional pure-Rust ONNX speaker diarization & multi-prototype named voiceprints).
 
 > **Looking for how to use it day-to-day?** See the **[User Guide](USER_GUIDE.md)** for a plain-language walkthrough of dictation, meeting recording, voiceprints, AI cleanup, and the Android app.
 
@@ -20,15 +24,27 @@ Lightweight, expandable push-to-talk & meeting dictation daemon for **Linux / KD
 ```bash
 cargo build --release
 mkdir -p ~/.local/bin
-ln -sf "$PWD/target/release/tiny-dictate" ~/.local/bin/tiny-dictate
+ln -sf "$PWD/target/release/sanelma" ~/.local/bin/sanelma
 ```
 
-Binary is produced at `target/release/tiny-dictate` and symlinked onto your `PATH` (used by the Plasma widget's default `tiny-dictate` setting and the optional `systemd --user` unit).
+Binary is produced at `target/release/sanelma` and symlinked onto your `PATH` (used by the Plasma widget's default `sanelma` setting and the optional `systemd --user` unit).
+
+#### Updating from 0.2.0
+
+If you already installed Tiny Dictate 0.2.0, rebuild and link both the new command and a compatibility link for the old name:
+
+```bash
+cargo build --release
+ln -sf "$PWD/target/release/sanelma" ~/.local/bin/sanelma
+ln -sf sanelma ~/.local/bin/tiny-dictate
+```
+
+An existing `tiny-dictate.service` (or existing shortcuts and custom widget `binaryPath` settings) keeps working through that link. If you later switch to `sanelma.service`, disable `tiny-dictate.service` first — **do not run both services at the same time**.
 
 ### 2. Download Models (Finnish + English + VAD + tinylid)
 
 ```bash
-./target/release/tiny-dictate models download
+./target/release/sanelma models download
 ```
 
 Downloads are verified against pinned SHA-256 digests (for core models) and unpacked atomically into `~/.local/share/tiny-dictate/models/`:
@@ -40,13 +56,13 @@ Downloads are verified against pinned SHA-256 digests (for core models) and unpa
 To download different languages instead (e.g. Finnish, English, Swedish):
 
 ```bash
-./target/release/tiny-dictate models download --langs fi,en,sv
+./target/release/sanelma models download --langs fi,en,sv
 ```
 
 ### 3. Optional: Create Config
 
 ```bash
-./target/release/tiny-dictate init-config
+./target/release/sanelma init-config
 ```
 
 Edits live in `~/.config/tiny-dictate/config.toml` (see [`config.example.toml`](config.example.toml)).
@@ -55,63 +71,63 @@ Edits live in `~/.config/tiny-dictate/config.toml` (see [`config.example.toml`](
 ### 4. Start the Daemon
 
 ```bash
-./target/release/tiny-dictate daemon
+./target/release/sanelma daemon
 ```
 
 ### 5. Control It (or Bind to KDE Plasma 6 Shortcuts)
 
 ```bash
 # Toggle listening on/off (ideal for a single global shortcut)
-tiny-dictate toggle
+sanelma toggle
 
 # Or bind explicit start / stop for hold-to-talk setups
-tiny-dictate start
-tiny-dictate stop
+sanelma start
+sanelma stop
 
 # Hands-free single-sentence mode (auto-stops via TinyASR's End-of-Turn head)
-tiny-dictate toggle --auto-stop
+sanelma toggle --auto-stop
 
 # Switch language mode instantly: auto -> fi -> en -> auto
-tiny-dictate lang cycle
-tiny-dictate lang fi
-tiny-dictate lang en
-tiny-dictate lang auto
+sanelma lang cycle
+sanelma lang fi
+sanelma lang en
+sanelma lang auto
 
 # Cancel without pasting or saving
-tiny-dictate cancel
+sanelma cancel
 
 # Drop a live timestamped highlight while recording a meeting (`> ★ [MM:SS] note`)
-tiny-dictate mark "Action item for next sprint"
+sanelma mark "Action item for next sprint"
 
 # Manage named voiceprints (5s enrollment, multi-prototype across rooms/mics, matched before Speaker 1 / Speaker 2)
-tiny-dictate voice enroll "Alice"
-tiny-dictate voice list
-tiny-dictate voice delete "Alice"
+sanelma voice enroll "Alice"
+sanelma voice list
+sanelma voice delete "Alice"
 
 # Rename a speaker label in both Recent History and the saved Markdown file (add --learn to also update voiceprint)
-tiny-dictate rename 12 "Speaker 2" "Matti" --learn
+sanelma rename 12 "Speaker 2" "Matti" --learn
 
 # Copy transcript wrapped in your AI cleanup prompt, or run `ai.cleanup_command`
-tiny-dictate ai-prompt 12
-tiny-dictate ai-clean 12
+sanelma ai-prompt 12
+sanelma ai-clean 12
 
 # Capture or attach meeting images (non-blocking during active meetings, or post-meeting via --entry)
-tiny-dictate capture
-tiny-dictate attach slide1.png invoice.jpg --entry 12
-tiny-dictate paste-image --entry 12
+sanelma capture
+sanelma attach slide1.png invoice.jpg --entry 12
+sanelma paste-image --entry 12
 
 # Import a portable Android meeting bundle (.zip or folder) into the desktop archive
-tiny-dictate import-bundle ~/Downloads/2026-12-30_10-30-00_meeting_bundle.zip
+sanelma import-bundle ~/Downloads/2026-12-30_10-30-00_meeting_bundle.zip
 
 # Inspect status or stream live JSON events (partials, audio level, detected language)
-tiny-dictate status
-tiny-dictate subscribe
+sanelma status
+sanelma subscribe
 ```
 
 ### Test Offline on Any WAV File
 
 ```bash
-tiny-dictate transcribe sample.wav --json
+sanelma transcribe sample.wav --json
 ```
 
 ---
@@ -128,7 +144,7 @@ A native Plasma 6 Plasmoid lives in [`extensions/plasma-widget/local.tiny.dictat
 
 ### AI Cleanup Contract & Reference Helper
 
-`tiny-dictate` pipes the prompt + transcript on `stdin` to any configured shell command (`ai.cleanup_command`) and reads cleaned Markdown from `stdout`. **AI cleanup is local only when your configured `ai.cleanup_command` runs a local model/service** — you are free to keep `cleanup_command` empty (using **Copy AI Prompt**) or point it at any local or custom CLI tool.
+Sanelma pipes the prompt + transcript on `stdin` to any configured shell command (`ai.cleanup_command`) and reads cleaned Markdown from `stdout`. **AI cleanup is local only when your configured `ai.cleanup_command` runs a local model/service** — you are free to keep `cleanup_command` empty (using **Copy AI Prompt**) or point it at any local or custom CLI tool.
 
 Metadata env vars passed to `ai.cleanup_command`:
 - `TINY_DICTATE_PROMPT_MODE`: `"default"` or `"custom"`
@@ -155,7 +171,7 @@ During a live meeting (or afterwards on any saved meeting card), you can attach 
 - **Archive layout & portability:** Archived copies are validated (magic bytes, size <= 25 MiB, dimensions 16..12000 px), auto-oriented and scrubbed of GPS/EXIF/XMP/camera metadata (via Pillow on desktop, with a pure-Rust fallback on Android and headless Linux that removes JPEG/PNG/WebP metadata while preserving only a minimal EXIF `Orientation` tag on rotated JPEGs), and stored with `0700`/`0600` permissions in a sibling `<stem>_attachments/` folder (`attachment-001.png`, `thumb-001.jpg`, `metadata.json`, `analysis.json`) referenced by relative Markdown links (`> 📎 [MM:SS] Title` + `![Title](<stem>_attachments/attachment-001.png)`). Moving `<stem>.md` and `<stem>_attachments/` together preserves all links. Importing a bundle always allocates fresh archive filenames and rebuilds metadata from the validated bytes. Removing an attachment or meeting deletes **only** validated single-component archived copies — never your original source image.
 - **Local Vision AI (`Qwen3-VL-8B-Vision`):** Connects strictly to localhost OpenAI-compatible endpoints (never logging keys or base64 data). On the default endpoint (`http://127.0.0.1:8181`), it starts `local-ai-router.service` via `systemctl --user` and reads the Bearer token from `~/.local/share/local-ai/key`. If you run a different local OpenAI-compatible vision server (such as standalone `llama-server` on another localhost port), set `TINY_DICTATE_LOCAL_AI_URL=http://127.0.0.1:<port>` (and `TINY_DICTATE_SKIP_SYSTEMCTL=1` if not managed by systemd; optional `TINY_DICTATE_LOCAL_AI_KEY_FILE` for a custom key file — the default key is never sent to non-default ports). Before uncached extraction, optionally checks `~/.local/bin/local-ai vision-status` and displays a non-blocking VRAM warning if `status == "limited"`. Extracts structured JSON separating `extracted_text` (OCR), `visual_observations`, and `uncertainty`, treating image text strictly as untrusted data. Results are cached in `analysis.json` by `(image_sha256, model_id, prompt_version)` so switching text models never reanalyzes unchanged images.
 - **Combined Visual + Transcript Summaries (Visual Evidence Interface v1, single model, 2/3-model Quick Compare & 4/5-model Compare All):** Vision runs **once** sequentially across uncached included attachments (avoiding GPU model thrashing). With the managed `tiny-dictate-cleanup` helper and default prompt, reviewed visual evidence is passed via a private `0600` temporary JSON file (`TINY_DICTATE_VISUAL_EVIDENCE_FILE` + `TINY_DICTATE_VISUAL_EVIDENCE_VERSION=1`, automatically removed on completion or cancellation) so each text model runs in **one single pass** (including attachment-only meetings), with attachment anchors re-inserted verbatim into `## Cleaned Transcript`. Custom prompts and third-party commands keep the existing fallback path. In the Plasma results panel, **Review questions** jumps straight to any nonempty `## Open Questions` list section, and verified citation buttons open the meeting's stored original attachment directly by original index and timestamp (never trusting generated paths or URLs). Vision processing time is displayed separately from per-model text times, and an **Outdated Summary** warning appears whenever attachments are added, edited, toggled, or removed after a summary was generated.
-- **Android capture & desktop transfer:** The Android companion supports live and post-meeting **Camera Photo** & **Gallery** attachment capture plus **Export Bundle (`.zip`)** via Android's Share sheet — transfer the `.zip` to your PC and run `tiny-dictate import-bundle <file.zip>` to run local Qwen3-VL + text summaries on desktop with zero network exposure or credentials on the phone.
+- **Android capture & desktop transfer:** The Android companion supports live and post-meeting **Camera Photo** & **Gallery** attachment capture plus **Export Bundle (`.zip`)** via Android's Share sheet — transfer the `.zip` to your PC and run `sanelma import-bundle <file.zip>` to run local Qwen3-VL + text summaries on desktop with zero network exposure or credentials on the phone.
 
 Install or update the Plasma widget for your user (no root required):
 
@@ -163,7 +179,7 @@ Install or update the Plasma widget for your user (no root required):
 ./extensions/plasma-widget/install.sh
 ```
 
-Then right-click your panel → **Add or Manage Widgets** → search **Tiny Dictate**.
+Then right-click your panel → **Add or Manage Widgets** → search **Sanelma**.
 
 ### Global Shortcuts
 
@@ -171,21 +187,21 @@ Open **System Settings → Keyboard → Shortcuts → Add New → Command or Scr
 
 | Action | Command | Suggested Shortcut |
 |---|---|---|
-| Toggle dictation | `/path/to/tiny-dictate toggle` | `Meta+D` (or `F9`) |
-| Cycle language (`auto` / `fi` / `en`) | `/path/to/tiny-dictate lang cycle` | `Meta+Shift+D` |
-| Cancel dictation | `/path/to/tiny-dictate cancel` | `Meta+Escape` |
+| Toggle dictation | `/path/to/sanelma toggle` | `Meta+D` (or `F9`) |
+| Cycle language (`auto` / `fi` / `en`) | `/path/to/sanelma lang cycle` | `Meta+Shift+D` |
+| Cancel dictation | `/path/to/sanelma cancel` | `Meta+Escape` |
 
 ### Optional: Autostart via `systemd --user`
 
-Create `~/.config/systemd/user/tiny-dictate.service`:
+Create `~/.config/systemd/user/sanelma.service`:
 
 ```ini
 [Unit]
-Description=tiny-dictate local speech-to-text daemon
+Description=Sanelma local speech-to-text daemon
 After=graphical-session.target pipewire.service
 
 [Service]
-ExecStart=%h/.local/bin/tiny-dictate daemon
+ExecStart=%h/.local/bin/sanelma daemon
 Restart=on-failure
 RestartSec=2
 
@@ -197,7 +213,7 @@ Then enable it when ready:
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now tiny-dictate.service
+systemctl --user enable --now sanelma.service
 ```
 
 ---
@@ -220,7 +236,7 @@ systemctl --user enable --now tiny-dictate.service
 
 ## Reliability, Limits & Storage
 
-- **Crash resilience & graceful shutdown:** In Meeting Mode (desktop and Android), every finalized turn and `★` bookmark is appended immediately to a per-meeting Markdown file with periodic `fsync` (`sync_data`), and final saves use atomic temp-file + `fsync` + `rename` + parent-directory `fsync`. Live sessions create an explicit `*.md.inprogress` marker removed on finalize, discard, or recovery; on startup, ONLY genuinely interrupted `.inprogress` meetings (including `_meeting_2.md`, `_meeting_3.md`, ...) are recovered in chronological order without evicting newer history or resurrecting finished/cleared meetings. On Linux, `SIGTERM` and `SIGINT` run the same graceful shutdown path as `tiny-dictate shutdown` (finalizing active recordings and removing socket/token files). **What can still be lost:** only the current uncommitted speech tail still buffered in RAM (~a few seconds of the active turn) if the process is hard-killed (`SIGKILL`) or loses power before a turn boundary.
+- **Crash resilience & graceful shutdown:** In Meeting Mode (desktop and Android), every finalized turn and `★` bookmark is appended immediately to a per-meeting Markdown file with periodic `fsync` (`sync_data`), and final saves use atomic temp-file + `fsync` + `rename` + parent-directory `fsync`. Live sessions create an explicit `*.md.inprogress` marker removed on finalize, discard, or recovery; on startup, ONLY genuinely interrupted `.inprogress` meetings (including `_meeting_2.md`, `_meeting_3.md`, ...) are recovered in chronological order without evicting newer history or resurrecting finished/cleared meetings. On Linux, `SIGTERM` and `SIGINT` run the same graceful shutdown path as `sanelma shutdown` (finalizing active recordings and removing socket/token files). **What can still be lost:** only the current uncommitted speech tail still buffered in RAM (~a few seconds of the active turn) if the process is hard-killed (`SIGKILL`) or loses power before a turn boundary.
 - **Recording duration limits:** Regular dictation defaults to `general.max_recording_secs = 120.0` (2 minutes). Meeting Mode defaults to `diarization.meeting_max_secs = 0.0` (**unlimited**); if you set a positive limit, the daemon warns 60 seconds before auto-stopping.
 - **History limits:**
   - **Linux desktop:** keeps `general.history_limit` entries (default `20`, configurable in `config.toml`; starred entries are preserved when trimming). Older Markdown files remain in `archive_dir` (`~/.local/share/tiny-dictate/archive`).
@@ -242,7 +258,7 @@ TinyASR v10 decodes **one language per streaming session** and pairs it with **`
 ## Architecture & Extension Points
 
 ```text
-Cargo.toml                       # Workspace root (builds `target/release/tiny-dictate`)
+Cargo.toml                       # Workspace root (builds `target/release/sanelma`)
 crates/
 ├── tiny-dictate-core/           # Platform-neutral Rust library (Linux & Android)
 │   └── src/
@@ -260,7 +276,7 @@ crates/
 │       ├── meeting.rs           # Headless cross-platform MeetingEngine (Android/mobile)
 │       ├── pipeline.rs          # PostProcessor chain (whitespace, replacements, trailing space)
 │       └── ai.rs                # AI cleanup prompt builder, Visual Evidence v1, cancelable runner
-├── tiny-dictate-linux/          # Linux / Wayland / KDE Plasma 6 binary (`tiny-dictate`)
+├── tiny-dictate-linux/          # Linux / Wayland / KDE Plasma 6 binary (`sanelma`)
 │   └── src/
 │       ├── audio/               # PipeWire mic + monitor capture (with auto-restart), chimes
 │       ├── output/              # zbus Klipper/Wayland clipboard, /dev/uinput paste, timed hook
@@ -309,8 +325,8 @@ Reuses `tiny-dictate-core` directly on ARM64 Android (`aarch64-linux-android` wi
 ### Install on Android
 
 - **Requirements:** Android 8.0 (API 26) or newer, **ARM64 (`arm64-v8a`) only**.
-- **GitHub Releases:** Download the signed `tiny-dictate-<version>.apk` from [GitHub Releases](https://github.com/VilleNur/tiny-dictate/releases) and open it to install.
-- **Obtainium:** Add `https://github.com/VilleNur/tiny-dictate` in [Obtainium](https://github.com/ImranR98/Obtainium) to install and receive updates automatically.
+- **GitHub Releases:** Download the signed `sanelma-<version>.apk` from [GitHub Releases](https://github.com/VilleNur/sanelma/releases) and open it to install.
+- **Obtainium:** Add `https://github.com/VilleNur/sanelma` in [Obtainium](https://github.com/ImranR98/Obtainium) to install and receive updates automatically.
 
 ### Build the APK (Debug & Release Signing)
 
@@ -335,7 +351,7 @@ For **release builds** (`./android/build-apk.sh --release`), keep your keystore 
      keyPassword=...
      ```
    - Or place `android/keystore.properties` locally (ignored by Git), or export `TINY_DICTATE_KEYSTORE_FILE`, `TINY_DICTATE_KEYSTORE_PASSWORD`, `TINY_DICTATE_KEY_ALIAS`, and `TINY_DICTATE_KEY_PASSWORD`.
-3. Run `./android/build-apk.sh --release`. When signing is configured, the script writes a verified signed `android/app/build/outputs/apk/release/tiny-dictate-<version>.apk` and prints its signing certificate DN and SHA-256 fingerprint (failing the build if `apksigner` verification fails). If nothing is configured, it produces an unsigned `app-release-unsigned.apk`.
+3. Run `./android/build-apk.sh --release`. When signing is configured, the script writes a verified signed `android/app/build/outputs/apk/release/sanelma-<version>.apk` and prints its signing certificate DN and SHA-256 fingerprint (failing the build if `apksigner` verification fails). If nothing is configured, it produces an unsigned `app-release-unsigned.apk`.
 
 ---
 

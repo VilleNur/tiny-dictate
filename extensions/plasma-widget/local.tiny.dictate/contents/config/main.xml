@@ -9,7 +9,7 @@
       <default>ws://127.0.0.1:47153</default>
     </entry>
     <entry name="binaryPath" type="String">
-      <default>tiny-dictate</default>
+      <default>sanelma</default>
     </entry>
     <entry name="clickToggles" type="Bool">
       <default>false</default>
