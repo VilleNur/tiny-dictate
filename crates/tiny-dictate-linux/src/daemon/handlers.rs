@@ -269,10 +269,11 @@ pub(super) fn handle_clean_with_ai(
                                 .map(|v| v.label.clone())
                                 .unwrap_or_default()
                         };
-                        let saved = archive::save_cleaned_markdown_labeled(
+                        let saved = archive::save_cleaned_markdown_for_entry(
                             entry.archive_file.as_deref(),
                             &archive_dir,
                             id,
+                            entry.entry_uid.as_deref(),
                             &save_label,
                             &cleaned,
                         )
@@ -805,10 +806,11 @@ pub(super) fn handle_clean_with_ai(
                     .map(|v| v.label.clone())
                     .unwrap_or_default()
             };
-            let saved = archive::save_cleaned_markdown_labeled(
+            let saved = archive::save_cleaned_markdown_for_entry(
                 entry.archive_file.as_deref(),
                 &archive_dir,
                 id,
+                entry.entry_uid.as_deref(),
                 &save_label,
                 &full_markdown,
             )
@@ -1397,14 +1399,14 @@ pub(super) fn handle_save_ai_result(
             error: "cannot save empty AI result".to_string(),
         };
     }
-    let raw_archive_file = history
-        .iter()
-        .find(|e| e.id == id)
-        .and_then(|e| e.archive_file.as_deref());
-    let saved = match archive::save_cleaned_markdown_labeled(
+    let target_entry = history.iter().find(|e| e.id == id);
+    let raw_archive_file = target_entry.and_then(|e| e.archive_file.as_deref());
+    let entry_uid = target_entry.and_then(|e| e.entry_uid.as_deref());
+    let saved = match archive::save_cleaned_markdown_for_entry(
         raw_archive_file,
         &cfg.archive_dir(),
         id,
+        entry_uid,
         label,
         trimmed,
     ) {
@@ -1695,14 +1697,14 @@ fn remove_history_entry_and_optional_files(
     id: u64,
     archive_dir: &Path,
     delete_files: bool,
-) -> Option<Vec<String>> {
+) -> Option<archive::DeleteArchiveOutcome> {
     let pos = history.iter().position(|e| e.id == id)?;
-    let mut rm_errors = Vec::new();
+    let mut outcome = archive::DeleteArchiveOutcome::default();
     if let Some(removed) = history.remove(pos)
         && delete_files
         && let Some(ref f) = removed.archive_file
     {
-        rm_errors = archive::remove_entry_archive_files(
+        outcome = archive::remove_entry_archive_files(
             f,
             archive_dir,
             removed.entry_uid.as_deref(),
@@ -1710,7 +1712,7 @@ fn remove_history_entry_and_optional_files(
             true,
         );
     }
-    Some(rm_errors)
+    Some(outcome)
 }
 
 pub(super) fn handle_delete_history(
@@ -1720,7 +1722,7 @@ pub(super) fn handle_delete_history(
     delete_files: bool,
     state: DictationState,
 ) -> Response {
-    if let Some(rm_errors) =
+    if let Some(outcome) =
         remove_history_entry_and_optional_files(ctx.history, id, &ctx.cfg.archive_dir(), delete_files)
     {
         if ctx.cfg.archive.persist_history {
@@ -1729,8 +1731,26 @@ pub(super) fn handle_delete_history(
         ctx.hub.broadcast(&DaemonEvent::HistoryUpdated {
             history: wire_history(ctx.history),
         });
-        if !rm_errors.is_empty() {
-            let msg = format!("removed history entry {id}, but: {}", rm_errors.join("; "));
+        if !outcome.errors.is_empty() {
+            let mut details = outcome.errors.join("; ");
+            if !outcome.notices.is_empty() {
+                details.push_str("; ");
+                details.push_str(&outcome.notices.join("; "));
+            }
+            let msg = format!("removed history entry {id}, but: {details}");
+            ctx.hub.broadcast(&DaemonEvent::Error {
+                message: msg.clone(),
+            });
+            return Response::Ok {
+                message: Some(msg),
+                state: Some(Box::new(build_status_ctx(state, ctx, store))),
+            };
+        }
+        if !outcome.notices.is_empty() {
+            let msg = format!(
+                "deleted history entry {id} and its files, note: {}",
+                outcome.notices.join("; ")
+            );
             ctx.hub.broadcast(&DaemonEvent::Error {
                 message: msg.clone(),
             });
@@ -2236,29 +2256,62 @@ mod tests {
         let mut hist = VecDeque::from([e1, e2]);
 
         // 1. "Remove from list" (delete_files = false): entry removed, ALL files kept!
-        let errs1 = remove_history_entry_and_optional_files(&mut hist, 1, &archive_dir, false)
+        let out1 = remove_history_entry_and_optional_files(&mut hist, 1, &archive_dir, false)
             .expect("entry 1 found");
-        assert!(errs1.is_empty());
+        assert!(out1.errors.is_empty() && out1.notices.is_empty());
         assert_eq!(hist.len(), 1);
         assert!(md1.exists(), "transcript must remain when delete_files=false");
         assert!(att1.exists(), "attachments dir must remain when delete_files=false");
         assert!(ai1.exists(), "AI cleaned file must remain when delete_files=false");
 
         // 2. "Delete files too" (delete_files = true): entry + transcript + attachments + AI files removed!
-        let errs2 = remove_history_entry_and_optional_files(&mut hist, 2, &archive_dir, true)
+        let out2 = remove_history_entry_and_optional_files(&mut hist, 2, &archive_dir, true)
             .expect("entry 2 found");
-        assert!(errs2.is_empty());
+        assert!(out2.errors.is_empty() && out2.notices.is_empty());
         assert!(hist.is_empty());
         assert!(!md2.exists(), "transcript must be deleted when delete_files=true");
         assert!(!att2.exists(), "attachments dir must be deleted when delete_files=true");
         assert!(!ai2.exists(), "AI cleaned file must be deleted when delete_files=true");
 
-        // 3. Daily layout: "Delete files too" removes only that entry's section and errors on missing marker.
+        // 3. Daily layout: "Delete files too" removes only that entry's section + its UID-scoped AI copies,
+        // keeps another same-day entry's AI copies, preserves older UID-less AI copies with a notice,
+        // and still deletes AI copies while keeping the error if the daily marker is missing.
         let daily_md = archive_dir.join("2026-12-31.md");
+        let daily_str = daily_md.to_str().unwrap();
         let daily_before = "# Dictations — 2026-12-31\n\n\
             ## 09:00:00 [FI]\n<!-- tiny-dictate-entry:daily-uid-1 -->\n\nFirst daily note.\n\n\
             ## 09:05:00 [EN]\n<!-- tiny-dictate-entry:daily-uid-2 -->\n\nSecond daily note.\n## Embedded heading\nStill second.\n\n";
         fs::write(&daily_md, daily_before).unwrap();
+        let ai_d1 = archive::save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            9,
+            Some("daily-uid-1"),
+            "gemma",
+            "Cleaned 1",
+        )
+        .unwrap();
+        let ai_d2 = archive::save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            10,
+            Some("daily-uid-2"),
+            "compare",
+            "Compare 2",
+        )
+        .unwrap();
+        let ai_missing = archive::save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            11,
+            Some("missing-uid"),
+            "gemma",
+            "Cleaned missing",
+        )
+        .unwrap();
+        let legacy_ai = archive_dir.join("2026-12-31_compare.md");
+        fs::write(&legacy_ai, "Old pre-UID compare file.\n").unwrap();
+
         let make_daily_entry = |id: u64, uid: &str, text: &str| HistoryEntry {
             id,
             entry_uid: Some(uid.to_string()),
@@ -2280,21 +2333,28 @@ mod tests {
             make_daily_entry(10, "daily-uid-2", "Second daily note.\n## Embedded heading\nStill second."),
             make_daily_entry(11, "missing-uid", "Missing marker entry."),
         ]);
-        let errs_daily =
+        let out_daily =
             remove_history_entry_and_optional_files(&mut daily_hist, 10, &archive_dir, true)
                 .expect("entry 10 found");
-        assert!(errs_daily.is_empty(), "unexpected daily delete errors: {errs_daily:?}");
+        assert!(out_daily.errors.is_empty(), "unexpected daily delete errors: {:?}", out_daily.errors);
+        assert_eq!(out_daily.notices.len(), 1);
+        assert!(out_daily.notices[0].contains("older AI copies"));
+        assert!(!ai_d2.exists(), "deleted daily entry's _compare copy must be removed");
+        assert!(ai_d1.exists(), "other same-day entry's AI copy must remain");
+        assert!(legacy_ai.exists(), "older UID-less AI copy must never be deleted");
         let after_del = fs::read_to_string(&daily_md).unwrap();
         assert_eq!(
             after_del,
             "# Dictations — 2026-12-31\n\n## 09:00:00 [FI]\n<!-- tiny-dictate-entry:daily-uid-1 -->\n\nFirst daily note.\n\n"
         );
 
-        let errs_missing =
+        let out_missing =
             remove_history_entry_and_optional_files(&mut daily_hist, 11, &archive_dir, true)
                 .expect("entry 11 found");
-        assert_eq!(errs_missing.len(), 1);
-        assert!(errs_missing[0].contains("still in the daily file"));
+        assert!(!ai_missing.exists(), "entry's own AI copy must still be removed even if daily marker is missing");
+        assert_eq!(out_missing.errors.len(), 1);
+        assert!(out_missing.errors[0].contains("still in the daily file"));
+        assert_eq!(out_missing.notices.len(), 1);
         assert_eq!(fs::read_to_string(&daily_md).unwrap(), after_del);
 
         let _ = fs::remove_dir_all(&tmp_root);

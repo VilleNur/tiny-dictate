@@ -499,6 +499,22 @@ pub fn save_cleaned_markdown_labeled(
     label: &str,
     cleaned_text: &str,
 ) -> Result<PathBuf, String> {
+    save_cleaned_markdown_for_entry(raw_archive_file, archive_dir, id, None, label, cleaned_text)
+}
+
+/// Like `save_cleaned_markdown_labeled`, but when `raw_archive_file` points to a Daily layout
+/// file (`YYYY-MM-DD.md`, no `_` in stem), embeds the entry's UID (or numeric `id` if missing)
+/// into the filename — e.g. `2026-12-31_<uid>_cleaned_gemma.md` or `2026-12-31_<uid>_compare.md`
+/// — so deleting that entry's files removes only its own AI copies. Meetings and per-entry files
+/// keep their existing `<stem>_<suffix>.md` names unchanged.
+pub fn save_cleaned_markdown_for_entry(
+    raw_archive_file: Option<&str>,
+    archive_dir: &Path,
+    id: u64,
+    entry_uid: Option<&str>,
+    label: &str,
+    cleaned_text: &str,
+) -> Result<PathBuf, String> {
     fs::create_dir_all(archive_dir)
         .map_err(|e| format!("failed to create archive dir {}: {e}", archive_dir.display()))?;
 
@@ -517,10 +533,13 @@ pub fn save_cleaned_markdown_labeled(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("transcript");
-        (
-            p.parent().unwrap_or(archive_dir).to_path_buf(),
-            format!("{stem}_{suffix}"),
-        )
+        let base_stem = if !stem.contains('_') {
+            let entry_key = daily_entry_file_key(entry_uid, id);
+            format!("{stem}_{entry_key}_{suffix}")
+        } else {
+            format!("{stem}_{suffix}")
+        };
+        (p.parent().unwrap_or(archive_dir).to_path_buf(), base_stem)
     } else {
         let (date_str, time_str) = local_date_time();
         let time_slug = time_str.replace(':', "-");
@@ -795,9 +814,40 @@ pub fn remove_daily_entry_section(
     atomic_write_file(path, &updated)
 }
 
+fn daily_entry_file_key(entry_uid: Option<&str>, entry_id: u64) -> String {
+    if let Some(uid) = entry_uid.map(str::trim).filter(|s| !s.is_empty()) {
+        let cleaned: String = uid
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if !cleaned.is_empty() {
+            return cleaned;
+        }
+    }
+    entry_id.to_string()
+}
+
+fn is_ai_copy_suffix(rest: &str) -> bool {
+    rest == "cleaned.md"
+        || rest == "compare.md"
+        || (rest.ends_with(".md")
+            && (rest.starts_with("cleaned_") || rest.starts_with("compare_")))
+}
+
+/// Outcome of deleting archived files for a history entry.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DeleteArchiveOutcome {
+    /// Hard errors (e.g. missing daily entry marker or filesystem delete failure).
+    pub errors: Vec<String>,
+    /// Non-fatal warnings/notices to surface to the user (e.g. legacy daily AI copies without UID).
+    pub notices: Vec<String>,
+}
+
 /// Removes archived files for a deleted history entry:
 /// - For a Daily layout file (`YYYY-MM-DD.md`, no `_` in stem): removes only that entry's section
-///   atomically via `remove_daily_entry_section`, leaving all other entries untouched.
+///   atomically via `remove_daily_entry_section`, deletes only AI copies tagged with that entry's
+///   exact UID/ID (even if the daily section itself could not be located), and never deletes older
+///   UID-less AI copies from that date (recording a notice when any exist).
 /// - For a per-entry or meeting file (`*_...md`): delegates to `remove_per_entry_file`.
 pub fn remove_entry_archive_files(
     archive_file: &str,
@@ -805,31 +855,64 @@ pub fn remove_entry_archive_files(
     entry_uid: Option<&str>,
     entry_id: u64,
     include_cleaned: bool,
-) -> Vec<String> {
+) -> DeleteArchiveOutcome {
+    let mut outcome = DeleteArchiveOutcome::default();
     let p = Path::new(archive_file);
     if !p.starts_with(archive_dir) {
         if p.exists() {
-            return vec![format!(
+            outcome.errors.push(format!(
                 "refusing to modify archive file outside {}: {}",
                 archive_dir.display(),
                 p.display()
-            )];
+            ));
         }
-        return Vec::new();
+        return outcome;
     }
     let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
-        return Vec::new();
+        return outcome;
     };
     if !stem.contains('_') {
-        if !p.exists() {
-            return Vec::new();
+        if p.exists()
+            && let Err(e) = remove_daily_entry_section(p, entry_uid, entry_id)
+        {
+            outcome.errors.push(e);
         }
-        return match remove_daily_entry_section(p, entry_uid, entry_id) {
-            Ok(()) => Vec::new(),
-            Err(e) => vec![e],
-        };
+        if include_cleaned
+            && let Some(parent) = p.parent()
+            && let Ok(rd) = fs::read_dir(parent)
+        {
+            let entry_key = daily_entry_file_key(entry_uid, entry_id);
+            let uid_prefix = format!("{stem}_{entry_key}_");
+            let legacy_prefix = format!("{stem}_");
+            let mut found_legacy_ai_copy = false;
+            for entry in rd.flatten() {
+                let candidate = entry.path();
+                let Some(name) = candidate.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if name.strip_prefix(&uid_prefix).is_some_and(is_ai_copy_suffix) {
+                    if let Err(e) = fs::remove_file(&candidate) {
+                        outcome
+                            .errors
+                            .push(format!("failed to remove {}: {e}", candidate.display()));
+                    }
+                } else if name
+                    .strip_prefix(&legacy_prefix)
+                    .is_some_and(is_ai_copy_suffix)
+                {
+                    found_legacy_ai_copy = true;
+                }
+            }
+            if found_legacy_ai_copy {
+                outcome.notices.push(format!(
+                    "older AI copies from {stem} without an entry ID were kept and may still contain the text"
+                ));
+            }
+        }
+        return outcome;
     }
-    remove_per_entry_file(archive_file, archive_dir, include_cleaned)
+    outcome.errors = remove_per_entry_file(archive_file, archive_dir, include_cleaned);
+    outcome
 }
 
 /// Removes a per-entry or meeting archive file when a user deletes that history entry.
@@ -1214,14 +1297,15 @@ mod tests {
         // 1. Delete FIRST entry -> 2nd and 3rd unchanged byte-for-byte.
         let p_first = archive_dir.join("2026-12-31.md");
         fs::write(&p_first, &full).unwrap();
-        let errs = remove_entry_archive_files(
+        let out = remove_entry_archive_files(
             p_first.to_str().unwrap(),
             &archive_dir,
             Some("uid-first"),
             1,
             true,
         );
-        assert!(errs.is_empty(), "unexpected errors removing first: {errs:?}");
+        assert!(out.errors.is_empty(), "unexpected errors removing first: {:?}", out.errors);
+        assert!(out.notices.is_empty());
         assert_eq!(
             fs::read_to_string(&p_first).unwrap(),
             format!("{header}{sec2}{sec3}")
@@ -1230,14 +1314,14 @@ mod tests {
         // 2. Delete MIDDLE entry (containing "##" lines and fake "## HH:MM:SS" line) -> 1st and 3rd unchanged.
         let p_mid = archive_dir.join("2026-12-30.md");
         fs::write(&p_mid, &full).unwrap();
-        let errs = remove_entry_archive_files(
+        let out = remove_entry_archive_files(
             p_mid.to_str().unwrap(),
             &archive_dir,
             Some("uid-middle"),
             2,
             true,
         );
-        assert!(errs.is_empty(), "unexpected errors removing middle: {errs:?}");
+        assert!(out.errors.is_empty(), "unexpected errors removing middle: {:?}", out.errors);
         assert_eq!(
             fs::read_to_string(&p_mid).unwrap(),
             format!("{header}{sec1}{sec3}")
@@ -1246,14 +1330,14 @@ mod tests {
         // 3. Delete LAST entry -> 1st and 2nd unchanged.
         let p_last = archive_dir.join("2026-12-29.md");
         fs::write(&p_last, &full).unwrap();
-        let errs = remove_entry_archive_files(
+        let out = remove_entry_archive_files(
             p_last.to_str().unwrap(),
             &archive_dir,
             Some("uid-last"),
             3,
             true,
         );
-        assert!(errs.is_empty(), "unexpected errors removing last: {errs:?}");
+        assert!(out.errors.is_empty(), "unexpected errors removing last: {:?}", out.errors);
         assert_eq!(
             fs::read_to_string(&p_last).unwrap(),
             format!("{header}{sec1}{sec2}")
@@ -1262,24 +1346,201 @@ mod tests {
         // 4. Missing marker -> file unchanged byte-for-byte, clear error saying text is still in daily file.
         let p_missing = archive_dir.join("2026-12-28.md");
         fs::write(&p_missing, &full).unwrap();
-        let errs = remove_entry_archive_files(
+        let out = remove_entry_archive_files(
             p_missing.to_str().unwrap(),
             &archive_dir,
             Some("uid-does-not-exist"),
             99,
             true,
         );
-        assert_eq!(errs.len(), 1);
+        assert_eq!(out.errors.len(), 1);
         assert!(
-            errs[0].contains("still in the daily file"),
+            out.errors[0].contains("still in the daily file"),
             "error should explain text is still in the daily file, got: {}",
-            errs[0]
+            out.errors[0]
         );
         assert_eq!(
             fs::read_to_string(&p_missing).unwrap(),
             full,
             "daily file must be completely unchanged when marker is missing"
         );
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn daily_ai_copies_use_whole_uid_delete_cleanly_and_preserve_legacy_copies() {
+        let tmp_root = std::env::temp_dir().join(format!(
+            "tiny-dictate-daily-ai-copies-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_root);
+        let archive_dir = tmp_root.join("archive");
+        fs::create_dir_all(&archive_dir).unwrap();
+
+        let daily_path = archive_dir.join("2026-12-31.md");
+        let daily_str = daily_path.to_str().unwrap();
+        // Deliberately choose one UID ("uid-1") that is a prefix of another ("uid-10") and ("uid-1_extra")!
+        let header = "# Dictations — 2026-12-31\n\n";
+        let sec1 = "## 09:00:00 [FI]\n<!-- tiny-dictate-entry:uid-1 -->\n\nEntry one.\n\n";
+        let sec2 = "## 09:05:00 [EN]\n<!-- tiny-dictate-entry:uid-10 -->\n\nEntry two.\n\n";
+        let sec3 = "## 09:10:00 [FI]\n<!-- tiny-dictate-entry:uid-1_extra -->\n\nEntry three.\n\n";
+        fs::write(&daily_path, format!("{header}{sec1}{sec2}{sec3}")).unwrap();
+
+        // Save AI copies (single cleaned + labeled + compare + duplicate compare) for all three entries.
+        let e1_cleaned = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            1,
+            Some("uid-1"),
+            "gemma",
+            "E1 gemma",
+        )
+        .unwrap();
+        let e1_plain = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            1,
+            Some("uid-1"),
+            "",
+            "E1 plain",
+        )
+        .unwrap();
+        let e1_compare = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            1,
+            Some("uid-1"),
+            "compare",
+            "E1 compare",
+        )
+        .unwrap();
+        let e1_compare2 = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            1,
+            Some("uid-1"),
+            "compare",
+            "E1 compare 2",
+        )
+        .unwrap();
+        let e2_cleaned = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            2,
+            Some("uid-10"),
+            "gemma",
+            "E2 gemma",
+        )
+        .unwrap();
+        let e2_compare = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            2,
+            Some("uid-10"),
+            "compare",
+            "E2 compare",
+        )
+        .unwrap();
+        let e3_cleaned = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            3,
+            Some("uid-1_extra"),
+            "gemma",
+            "E3 gemma",
+        )
+        .unwrap();
+
+        assert!(e1_cleaned.file_name().unwrap().to_str().unwrap() == "2026-12-31_uid-1_cleaned_gemma.md");
+        assert!(e1_compare.file_name().unwrap().to_str().unwrap() == "2026-12-31_uid-1_compare.md");
+        assert!(e2_cleaned.file_name().unwrap().to_str().unwrap() == "2026-12-31_uid-10_cleaned_gemma.md");
+
+        // Fallback to numeric ID when entry_uid is None.
+        let no_uid_cleaned = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            77,
+            None,
+            "qwen",
+            "No uid",
+        )
+        .unwrap();
+        assert_eq!(
+            no_uid_cleaned.file_name().unwrap().to_str().unwrap(),
+            "2026-12-31_77_cleaned_qwen.md"
+        );
+
+        // Meeting files must keep their original <stem>_<suffix>.md naming unchanged.
+        let meeting_path = archive_dir.join("2026-12-31_10-00-00_meeting.md");
+        fs::write(&meeting_path, "# Meeting\n\nHi.\n").unwrap();
+        let meeting_ai = save_cleaned_markdown_for_entry(
+            Some(meeting_path.to_str().unwrap()),
+            &archive_dir,
+            5,
+            Some("uid-meeting"),
+            "gemma",
+            "Meeting cleaned",
+        )
+        .unwrap();
+        assert_eq!(
+            meeting_ai.file_name().unwrap().to_str().unwrap(),
+            "2026-12-31_10-00-00_meeting_cleaned_gemma.md"
+        );
+
+        // Create an older pre-UID AI copy for the same date.
+        let legacy_copy = archive_dir.join("2026-12-31_cleaned_gemma.md");
+        fs::write(&legacy_copy, "Legacy AI copy without UID.\n").unwrap();
+
+        // Delete Entry 1 ("uid-1"): removes ONLY Entry 1's section + Entry 1's AI copies,
+        // preserves uid-10, uid-1_extra, numeric-id 77, meeting AI copy, AND legacy copy,
+        // and reports a notice about older AI copies from that day!
+        let out1 = remove_entry_archive_files(daily_str, &archive_dir, Some("uid-1"), 1, true);
+        assert!(out1.errors.is_empty(), "unexpected errors: {:?}", out1.errors);
+        assert_eq!(out1.notices.len(), 1);
+        assert!(
+            out1.notices[0].contains("older AI copies") && out1.notices[0].contains("may still contain the text"),
+            "unexpected notice: {:?}",
+            out1.notices
+        );
+        assert!(!e1_cleaned.exists() && !e1_plain.exists() && !e1_compare.exists() && !e1_compare2.exists());
+        assert!(e2_cleaned.exists() && e2_compare.exists(), "uid-10 AI copies must NOT be touched");
+        assert!(e3_cleaned.exists(), "uid-1_extra AI copy must NOT be touched");
+        assert!(no_uid_cleaned.exists(), "entry 77 AI copy must NOT be touched");
+        assert!(meeting_ai.exists(), "meeting AI copy must NOT be touched");
+        assert!(legacy_copy.exists(), "legacy AI copy without UID must NEVER be deleted");
+        assert_eq!(fs::read_to_string(&daily_path).unwrap(), format!("{header}{sec2}{sec3}"));
+
+        // If an entry's section is missing from the daily file, STILL delete its AI copies and keep the error!
+        let ghost_ai = save_cleaned_markdown_for_entry(
+            Some(daily_str),
+            &archive_dir,
+            88,
+            Some("uid-missing-section"),
+            "compare",
+            "Ghost compare",
+        )
+        .unwrap();
+        assert!(ghost_ai.exists());
+        let out_missing = remove_entry_archive_files(
+            daily_str,
+            &archive_dir,
+            Some("uid-missing-section"),
+            88,
+            true,
+        );
+        assert!(!ghost_ai.exists(), "AI copies must still be deleted even when daily section is missing");
+        assert_eq!(out_missing.errors.len(), 1);
+        assert!(out_missing.errors[0].contains("still in the daily file"));
+        assert_eq!(out_missing.notices.len(), 1);
+
+        // Remove the legacy copy manually and delete Entry 2 ("uid-10"): notice should disappear!
+        fs::remove_file(&legacy_copy).unwrap();
+        let out2 = remove_entry_archive_files(daily_str, &archive_dir, Some("uid-10"), 2, true);
+        assert!(out2.errors.is_empty());
+        assert!(out2.notices.is_empty(), "no notice expected when no legacy AI copies exist");
+        assert!(!e2_cleaned.exists() && !e2_compare.exists());
+        assert!(e3_cleaned.exists());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }
