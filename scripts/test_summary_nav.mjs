@@ -689,6 +689,12 @@ test("14. Recent Dictations formats today vs earlier date, recording length, and
     assert.ok(!settingsQml.includes("GlobalShortcuts Portal"))
     assert.ok(!mainQml.includes("Set binaryPath in widget settings."))
     assert.ok(!mainQml.includes("Tiny Dictate"))
+    assert.ok(mainQml.includes('case "notice":') && mainQml.includes("lastNotice = msg.message"))
+    assert.ok(
+        fullQml.includes("visible: applet.lastNotice.length > 0") &&
+        fullQml.includes("type: Kirigami.MessageType.Information"),
+        "non-error delete notices must render in an Information banner rather than the red Error box"
+    )
 })
 
 console.log(`\nALL ${passed} SUMMARY NAVIGATION TESTS PASSED!`)

@@ -94,6 +94,7 @@ PlasmoidItem {
     property string partialOpen: ""
     property string partialTail: ""
     property string lastError: ""
+    property string lastNotice: ""
 
     // Recent finalized dictations (newest first).
     ListModel {
@@ -516,6 +517,7 @@ PlasmoidItem {
             if (msg.language_mode) languageMode = msg.language_mode
             if (dictationState === "listening") {
                 lastError = ""
+                lastNotice = ""
                 liveAttachments = []
                 liveAttachmentsDir = ""
                 resetLiveDisplay()
@@ -696,6 +698,9 @@ PlasmoidItem {
         case "cancelled":
             resetLiveDisplay()
             break
+        case "notice":
+            lastNotice = msg.message || ""
+            break
         case "error":
             lastError = msg.message || "Daemon error"
             break
@@ -721,6 +726,7 @@ PlasmoidItem {
             if (ws.status === WebSocket.Open) {
                 root.wsAuthenticated = false
                 root.lastError = ""
+                root.lastNotice = ""
                 reconnectTimer.stop()
                 reconnectTimer.interval = 2500
                 root.requestWsToken()

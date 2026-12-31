@@ -1702,15 +1702,21 @@ fn remove_history_entry_and_optional_files(
     let mut outcome = archive::DeleteArchiveOutcome::default();
     if let Some(removed) = history.remove(pos)
         && delete_files
-        && let Some(ref f) = removed.archive_file
     {
-        outcome = archive::remove_entry_archive_files(
-            f,
-            archive_dir,
-            removed.entry_uid.as_deref(),
-            removed.id,
-            true,
-        );
+        outcome = match removed.archive_file.as_deref() {
+            Some(f) => archive::remove_entry_archive_files(
+                f,
+                archive_dir,
+                removed.entry_uid.as_deref(),
+                removed.id,
+                true,
+            ),
+            None => archive::remove_unarchived_entry_ai_copies(
+                archive_dir,
+                removed.entry_uid.as_deref(),
+                true,
+            ),
+        };
     }
     Some(outcome)
 }
@@ -1734,10 +1740,10 @@ pub(super) fn handle_delete_history(
         if !outcome.errors.is_empty() {
             let mut details = outcome.errors.join("; ");
             if !outcome.notices.is_empty() {
-                details.push_str("; ");
-                details.push_str(&outcome.notices.join("; "));
+                details.push_str(". ");
+                details.push_str(&outcome.notices.join(" "));
             }
-            let msg = format!("removed history entry {id}, but: {details}");
+            let msg = format!("Removed history entry {id}, but: {details}");
             ctx.hub.broadcast(&DaemonEvent::Error {
                 message: msg.clone(),
             });
@@ -1748,10 +1754,10 @@ pub(super) fn handle_delete_history(
         }
         if !outcome.notices.is_empty() {
             let msg = format!(
-                "deleted history entry {id} and its files, note: {}",
-                outcome.notices.join("; ")
+                "Deleted history entry {id} and its files. {}",
+                outcome.notices.join(" ")
             );
-            ctx.hub.broadcast(&DaemonEvent::Error {
+            ctx.hub.broadcast(&DaemonEvent::Notice {
                 message: msg.clone(),
             });
             return Response::Ok {
@@ -2338,7 +2344,7 @@ mod tests {
                 .expect("entry 10 found");
         assert!(out_daily.errors.is_empty(), "unexpected daily delete errors: {:?}", out_daily.errors);
         assert_eq!(out_daily.notices.len(), 1);
-        assert!(out_daily.notices[0].contains("older AI copies"));
+        assert!(out_daily.notices[0].starts_with("Older AI copies"));
         assert!(!ai_d2.exists(), "deleted daily entry's _compare copy must be removed");
         assert!(ai_d1.exists(), "other same-day entry's AI copy must remain");
         assert!(legacy_ai.exists(), "older UID-less AI copy must never be deleted");
@@ -2356,6 +2362,54 @@ mod tests {
         assert!(out_missing.errors[0].contains("still in the daily file"));
         assert_eq!(out_missing.notices.len(), 1);
         assert_eq!(fs::read_to_string(&daily_md).unwrap(), after_del);
+
+        // 4. Autosave off (archive_file = None): deletes UID-scoped AI copies, keeps others and legacy copies with notice.
+        let unarch_ai_1 = archive::save_cleaned_markdown_for_entry(
+            None,
+            &archive_dir,
+            20,
+            Some("unarch-uid-1"),
+            "gemma",
+            "Unarchived 1",
+        )
+        .unwrap();
+        let unarch_ai_2 = archive::save_cleaned_markdown_for_entry(
+            None,
+            &archive_dir,
+            21,
+            Some("unarch-uid-10"),
+            "compare",
+            "Unarchived 2",
+        )
+        .unwrap();
+        let legacy_unarch = archive_dir.join("2026-12-31_12-00-00_20_cleaned.md");
+        fs::write(&legacy_unarch, "Older unarchived AI copy.\n").unwrap();
+        let mut unarch_hist = VecDeque::from([HistoryEntry {
+            id: 20,
+            entry_uid: Some("unarch-uid-1".to_string()),
+            timestamp_ms: 1_700_000_000_020,
+            lang: "fi".to_string(),
+            confidence: None,
+            text: "No archive file.".to_string(),
+            duration_secs: 2.0,
+            decode_ms: 30,
+            starred: false,
+            archive_file: None,
+            speaker_embeddings: BTreeMap::new(),
+            learnable_speakers: Vec::new(),
+            attachments_dir: None,
+            attachments: Vec::new(),
+            last_ai_attachments_fingerprint: None,
+        }]);
+        let out_unarch =
+            remove_history_entry_and_optional_files(&mut unarch_hist, 20, &archive_dir, true)
+                .expect("entry 20 found");
+        assert!(out_unarch.errors.is_empty());
+        assert_eq!(out_unarch.notices.len(), 1);
+        assert!(out_unarch.notices[0].starts_with("Older AI copies"));
+        assert!(!unarch_ai_1.exists(), "unarchived entry's own AI copy must be deleted");
+        assert!(unarch_ai_2.exists(), "other unarchived entry's AI copy must remain");
+        assert!(legacy_unarch.exists(), "older UID-less unarchived AI copy must remain");
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

@@ -450,6 +450,9 @@ pub enum DaemonEvent {
     },
     HistoryCleared,
     Cancelled,
+    Notice {
+        message: String,
+    },
     Error {
         message: String,
     },
@@ -509,5 +512,13 @@ mod tests {
             serde_json::from_str(r#"{"cmd":"delete_history","id":3,"delete_cleaned":true}"#)
                 .unwrap();
         assert!(matches!(legacy, Command::DeleteHistory { id: 3, delete_files: true }));
+
+        let notice_json = serde_json::to_string(&DaemonEvent::Notice {
+            message: "Deleted history entry 1 and its files. Older AI copies were kept.".to_string(),
+        })
+        .unwrap();
+        assert!(notice_json.contains(r#""event":"notice""#));
+        let parsed: DaemonEvent = serde_json::from_str(&notice_json).unwrap();
+        assert!(matches!(parsed, DaemonEvent::Notice { .. }));
     }
 }

@@ -235,6 +235,16 @@ PlasmaExtras.Representation {
             onVisibleChanged: if (!visible) applet.lastError = ""
         }
 
+        // Informational note banner (e.g. older AI copies kept during delete).
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            visible: applet.lastNotice.length > 0
+            type: Kirigami.MessageType.Information
+            text: SummaryNav.escapeRichText(applet.lastNotice)
+            showCloseButton: true
+            onVisibleChanged: if (!visible) applet.lastNotice = ""
+        }
+
         // Positive status banner (e.g. voiceprint saved, AI cleaned note saved).
         Kirigami.InlineMessage {
             Layout.fillWidth: true
